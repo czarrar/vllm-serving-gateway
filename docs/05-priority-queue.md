@@ -13,7 +13,7 @@ Adapted in part from the instructor's Class 6 `gateway/admission.py` (`_queue_ga
 5. **Sending.** For each waiting request, most urgent first, the queue asks routing for a worker with a free slot (`routing.pick()`) and checks it with admission's worker rules (`check_worker()`: KV pressure, vLLM's own queue, free KV, time to finish). If it passes, the request goes there.
 6. **When the line is checked.** When a request arrives, when one finishes, and every 50 ms (`Scheduler.run()`), so deadlines and new `/metrics` readings take effect even when nothing else happens.
 
-Every answer a worker gave carries `X-Queue-Ms`: how long it waited in line.
+Every answer for a request that joined the line carries `X-Queue-Ms`, how long it waited: the worker's answer, a drop from the line, or the fallback's answer ([06 Overflow](06-overflow.md)).
 
 **Why the gateway holds the line, not vLLM.** vLLM serves its own waiting requests first come, first served. Anything we forward loses its place in our order. Capping each worker at 16 keeps the waiting here, where the order is ours.
 
@@ -39,8 +39,9 @@ A request that leaves the line without reaching a worker (dropped, pushed out, c
 | `queue_full` | 503 | 2 s | the line was full (refused on arrival, or pushed out by an interactive request) |
 | `no_signal` | 503 | 1 s | no worker had fresh numbers until its deadline passed |
 | client gone | (499, not seen) | | the client disconnected; checked every 0.5 s |
+| `queue_wait` | 503 | 2 s | overflow on, interactive, waited 2 s and the fallback took it (the client sees this only if the fallback call then fails) |
 
-`queue_timeout` and `queue_full` are 503s on purpose: "we were too busy" is what overflow to a fallback model will handle.
+`queue_timeout` and `queue_full` are 503s on purpose: "we were too busy" is what overflow to the fallback model handles ([06 Overflow](06-overflow.md)). With overflow on, an interactive request also leaves the line after 2 s (`503 queue_wait`).
 
 ## Decisions
 
@@ -55,7 +56,7 @@ A request that leaves the line without reaching a worker (dropped, pushed out, c
 | Interactive budget | 10 s | 5 s | With the placeholder speed (8 ms per output token) a default 512-token answer alone takes about 4 s, so 5 s would leave under a second to wait. Revisit with measured speeds. |
 | Slot cap | 16 per worker | Her `--max-num-seqs` 8, or vLLM's 256 | Small enough that vLLM rarely queues, large enough to batch. To tune in the load test: lower gives better ordering, higher gives more throughput. |
 | Line cap | Fixed 64 | Her max(32, arrivals per second × 1 s) | Deadlines and the time-left drop already keep the line short; the cap only stops it growing without limit. |
-| Drop that still has time but can't finish | `503 queue_timeout` | `429 deadline_unmeetable` | It failed because we were busy, not because the request asked too much, so it is a 503 and can overflow later. |
+| Drop that still has time but can't finish | `503 queue_timeout` | `429 deadline_unmeetable` | It failed because we were busy, not because the request asked too much, so it is a 503 and can overflow. |
 | Refunds | Tokens back if it never reached a worker | Charge on arrival, no refund | The tenant shouldn't pay for our being busy. |
 
 ## Changes from hers

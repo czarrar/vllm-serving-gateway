@@ -1,15 +1,16 @@
 # Design
 
-A gateway in front of two vLLM workers serving TinyLlama 1.1B. It refuses bad requests, holds the rest in a priority line until a worker can take them, and sends each to the less-loaded worker. This page is the summary; [`docs/`](docs/README.md) has a page per component with every rule, decision and known gap.
+A gateway in front of two vLLM workers serving TinyLlama 1.1B. It refuses bad requests, holds the rest in a priority line until a worker can take them, and sends each to the less-loaded worker. When it is too busy, it can send a request to a fallback model instead. This page is the summary; [`docs/`](docs/README.md) has a page per component with every rule, decision and known gap.
 
-**Status (Dec 26, 2026):** guard, admission, routing and the priority queue are built and tested (94 tests) against fake workers on a Mac. Not built yet: overflow (sending requests we'd shed to a second, fallback model), warmup, monitoring, the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM through this gateway yet.
+**Status (Dec 26, 2026):** guard, admission, routing, the priority queue and overflow are built and tested (131 tests) against fake workers and a fake fallback on a Mac. Not built yet: warmup, monitoring, the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM or a real fallback through this gateway yet.
 
 ## Request path
 
 ```
 client → guard → count tokens → admission → priority line → pick worker → worker-0 or worker-1
-                                                                  ↑
-                                             /metrics from each worker, every second
+                                     │              │     ↑                       │
+                                     │              │     /metrics, every second  │
+                                     └──── 503 ─────┴─────────── 502 unreachable ─┴──→ fallback model
 ```
 
 Details: [01 Request path](docs/01-request-path.md).
@@ -22,7 +23,7 @@ Details: [01 Request path](docs/01-request-path.md).
 | Admission | Check the worker the request will go to, not the fleet total | A request runs on one worker; a fleet total can hide a full worker | [03](docs/03-admission.md) |
 | Admission | Count tokens with TinyLlama's tokenizer and chat template | KV is used per token, including the template's role markers | [03](docs/03-admission.md) |
 | Admission | Per-tenant budget of 10,000 tokens a minute, charged only when admitted | One tenant can't take every worker; shed requests did no work | [03](docs/03-admission.md) |
-| Admission | 429 means "you asked too much", 503 means "we're busy" | The client should slow down in one case and retry in the other; only 503s will overflow | [03](docs/03-admission.md) |
+| Admission | 429 means "you asked too much", 503 means "we're busy" | The client should slow down in one case and retry in the other; only 503s (and `502 worker_unreachable`) overflow | [03](docs/03-admission.md) |
 | Routing | Least-loaded, using the instructor's load score | Her power of two choices equals least-loaded with two workers. Its other benefit, stopping several routers from piling onto the same worker, doesn't apply: we run one | [04](docs/04-routing.md) |
 | Routing | Count our own in-flight requests between `/metrics` readings | Load numbers are up to a second old | [04](docs/04-routing.md) |
 | Routing | A worker with no fresh numbers gets no traffic | Unknown load is treated as unsafe, not idle | [04](docs/04-routing.md) |
@@ -31,6 +32,9 @@ Details: [01 Request path](docs/01-request-path.md).
 | Queue | Earliest deadline first: 10 s budget for interactive tenants, 30 s for batch | One rule gives priority and aging; batch can't starve | [05](docs/05-priority-queue.md) |
 | Queue | Drop a request once no worker can finish it in time (`503 queue_timeout`) | Stops the overload domino: workers only get requests that can still succeed | [05](docs/05-priority-queue.md) |
 | Queue | A large request that doesn't fit can be passed 3 times, then holds the line | Small requests aren't stuck behind it, and it isn't starved | [05](docs/05-priority-queue.md) |
+| Overflow | 503s and `502 worker_unreachable` go to the fallback; 429s, 400s and failures after connecting stay | Resending a request a worker may have run could answer it twice; a 429 would let a tenant skip its budget | [06](docs/06-overflow.md) |
+| Overflow | Interactive requests leave the line after 2 s; batch only on the line's drop | Waiting for the drop would use most of the 10 s budget first | [06](docs/06-overflow.md) |
+| Overflow | 64 output tokens, 20 calls in total, 10 a minute, pause 30 s after 3 failures in a row | Bounds spend on a paid fallback, and a down fallback doesn't slow every refusal | [06](docs/06-overflow.md) |
 
 ## The instructor's questions, so far
 
@@ -38,7 +42,7 @@ From the final project instructions, Part 8. Answers cover what exists today.
 
 | Question | Answer today |
 |---|---|
-| What dies at guardrails vs admit vs place vs queue? | **Guardrails** (`control/guard.py`): malformed or oversized requests, 400. **Admit** (`control/admission.py`, `admit()`): too long for the model (400), tenant over budget (429), no worker numbers (503). **Place** (`control/routing.py`): never refuses; it skips a worker that fails a rule (KV over 90%, more than 8 waiting in vLLM, not enough free KV, can't finish in time) and, if none passes, the request keeps waiting. **Queue** (`control/scheduler.py`): line full (503 `queue_full`), no worker could finish it before its deadline (503 `queue_timeout`), or it could never fit its budget (429 `deadline_unmeetable`). |
+| What dies at guardrails vs admit vs place vs queue? | **Guardrails** (`control/guard.py`): malformed or oversized requests, 400. **Admit** (`control/admission.py`, `admit()`): too long for the model (400), tenant over budget (429), no worker numbers (503). **Place** (`control/routing.py`): never refuses; it skips a worker that fails a rule (KV over 90%, more than 8 waiting in vLLM, not enough free KV, can't finish in time) and, if none passes, the request keeps waiting. **Queue** (`control/scheduler.py`): line full (503 `queue_full`), no worker could finish it before its deadline (503 `queue_timeout`), or it could never fit its budget (429 `deadline_unmeetable`). **Overflow** (`control/overflow.py`): when it is on and under its caps, the gateway's 503s above and `502 worker_unreachable` go to the fallback model instead of failing. |
 | Where do you protect KV? | Three places: the guard caps `max_tokens` at 512; admission refuses prompt + `max_tokens` over 2,048; the line won't send to a worker over 90% full or without enough free KV for the request; routing prefers the worker with less KV in use. |
 | Where do you prioritize interactive traffic? | In the queue (`control/scheduler.py`): interactive tenants get a 10 s deadline and batch 30 s, the line is earliest deadline first, and when the line is full an interactive request pushes out the newest batch one. Per-tenant budgets also stop one tenant using every worker. |
 | What limited concurrency on this GPU? | Not measured yet. |
@@ -53,6 +57,7 @@ From the final project instructions, Part 8. Answers cover what exists today.
 - `KV_CAPACITY_TOKENS` and the three speeds in the time estimate are placeholders until measured on the GPU.
 - Load numbers can be a second old, so a burst can pass admission on one worker; the queue's 16-per-worker cap bounds it. See [04 Routing, Known gaps](docs/04-routing.md#known-gaps).
 - The queue's time-left drop trusts the placeholder time estimate, and its slot cap (16) is untuned. See [05 Priority queue, Known gaps](docs/05-priority-queue.md#known-gaps).
+- Overflow has only run against a fake fallback; Amazon Bedrock (gpt-oss-20b) is the planned real one. Its caps are for the whole gateway, so one tenant can use them all. See [06 Overflow, Known gaps](docs/06-overflow.md#known-gaps).
 
 ## Credit
 

@@ -47,7 +47,7 @@ What the client finally sees if no worker frees up is the line's answer: `503 qu
 | When to charge | On joining the line, refunded if never sent | Hers: on arrival, before the worker rules, no refund | A request that never reached a worker did no work, so it shouldn't use up the tenant's budget. |
 | Free KV | Tokens the cache holds × free fraction | Hers: free fraction × `max_model_len` | Hers measures headroom in units of one context window, not the cache's real size. |
 | New first rule | `too_long_for_model` | Let vLLM reject it | vLLM would refuse it anyway. Catching it here saves the trip to the worker and the tenant's budget, and gives a clear reason. |
-| 429 vs 503 | 429 = you asked for too much; 503 = we are busy | One code for all | The client should act differently: slow down, or retry soon. Only 503s will go to overflow. |
+| 429 vs 503 | 429 = you asked for too much; 503 = we are busy | One code for all | The client should act differently: slow down, or retry soon. Only 503s (and `502 worker_unreachable`) go to overflow ([06](06-overflow.md)). |
 | Error body | Our reason code as `type` | Her OpenAI error class (`rate_limit_error`, `server_is_overloaded`) | One field tells you exactly which rule fired, the same as the guard. |
 
 ## Known gaps

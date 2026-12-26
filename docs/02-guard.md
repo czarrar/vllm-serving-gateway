@@ -27,7 +27,7 @@ All rejections are `400`.
 | Too-high `max_tokens` | Cap at 512 (as hers does) | Reject | A client asking for 4,000 tokens still gets an answer (if its prompt fits in the rest of the window). 512 keeps one request's KV use and run time bounded. |
 | Missing `max_tokens` | Default to 512 (as hers does) | Use vLLM's default | vLLM would allow generating up to the rest of the context window, so admission couldn't know how much KV the request will hold. |
 | Streaming | Reject for now | Pass through | The gateway reads the whole answer before returning it. Passing `stream: true` would break clients silently. Removed once the gateway streams. |
-| Model check | One served model | Her allowlist | We serve one model. Overflow will add a second. |
+| Model check | One served model | Her allowlist | We serve one model. Overflow sends some requests to a second, under its own name ([06](06-overflow.md)). |
 
 ## Changes from hers
 

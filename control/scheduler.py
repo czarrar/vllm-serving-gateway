@@ -134,17 +134,36 @@ class Scheduler:
 
     async def wait(
         self, ticket: Ticket, client_gone: Callable[[], Awaitable[bool]] | None = None,
+        *, leave_after_s: float | None = None, may_leave: Callable[[], bool] | None = None,
     ) -> routing.Worker | Decision | None:
         """Wait for a worker (go) or a Decision (dropped). None if the client left;
-        the request is then out of line and its tokens refunded."""
+        the request is then out of line and its tokens refunded.
+
+        Early leave (overflow, control/overflow.py): once the request has waited
+        leave_after_s and is still in line, call may_leave(); if it returns True
+        the request leaves with 503 queue_wait. may_leave() is synchronous and
+        runs with no await between it and the leave, so a worker can't be given
+        in between. If it returns False, it is asked again every
+        DISCONNECT_CHECK_S. A client that has gone is noticed first, so it
+        never takes a fallback call."""
+        ask_at = None if leave_after_s is None or may_leave is None else ticket.arrived + leave_after_s
         try:
             while True:
-                done, _ = await asyncio.wait({ticket.result}, timeout=DISCONNECT_CHECK_S)
+                timeout = DISCONNECT_CHECK_S
+                if ask_at is not None:
+                    timeout = max(0.0, min(timeout, ask_at - time.time()))
+                done, _ = await asyncio.wait({ticket.result}, timeout=timeout)
                 if done:
                     return ticket.result.result()
                 if client_gone is not None and await client_gone():
                     self._leave(ticket)
                     return None
+                now = time.time()
+                if ask_at is not None and now >= ask_at and ticket in self.waiting:
+                    if may_leave():  # no await from here to the drop
+                        self._drop(ticket, "queue_wait", now)
+                        return ticket.result.result()
+                    ask_at = now + DISCONNECT_CHECK_S
                 if time.time() > ticket.deadline + OVERDUE_S and ticket in self.waiting:
                     # Backstop: the line should have dropped it by now (is run() alive?).
                     self._drop(ticket, "queue_timeout", time.time())

@@ -322,3 +322,61 @@ async def test_run_loop_survives_an_error(monkeypatch, caplog):
             await asyncio.sleep(0.01)
     task.cancel()
     assert "priority line check failed" in caplog.text
+
+
+def dropped_reason(ticket):
+    outcome = ticket.result.result()
+    return outcome.reason if isinstance(outcome, admission.Decision) else None
+
+
+async def test_early_leave_after_patience_when_allowed(monkeypatch):
+    monkeypatch.setattr(scheduler, "DISCONNECT_CHECK_S", 0.01)
+    now = time.time()
+    w = routing.Worker("w", "http://w", WorkerState(100_000, now + 60))
+    s = Scheduler([w], TenantBudget(10_000), max_in_flight=1)  # slow refill, so the refund shows
+    submit(s, now=now)
+    t = submit(s, INTERACTIVE, now=now, tenant="chat")
+    left = s.budget.left("chat", time.time())
+    answers = iter([False, True])  # not yet, then yes
+    with anyio.fail_after(2):
+        outcome = await s.wait(t, leave_after_s=0.05, may_leave=lambda: next(answers))
+    assert outcome.reason == "queue_wait" and outcome.status == 503
+    assert time.time() - now >= 0.05
+    assert s.waiting == [] and w.in_flight == 1
+    assert left < s.budget.capacity - 150  # it was charged 200...
+    assert s.budget.left("chat", time.time()) == s.budget.capacity  # ...and got them back
+
+
+async def test_no_early_leave_once_a_worker_is_given():
+    w = worker()
+    s = line(w, max_in_flight=1)
+    submit(s)
+    t = submit(s)
+    s.release(w, now=NOW)  # t gets the slot before its wait() runs
+    asked = []
+    outcome = await s.wait(t, leave_after_s=0.0, may_leave=lambda: asked.append(1) or True)
+    assert outcome is w and asked == []
+
+
+async def test_patience_zero_asks_at_once():
+    w = worker()
+    s = line(w, max_in_flight=1)
+    submit(s)
+    t = submit(s, now=time.time())
+    with anyio.fail_after(0.3):  # well under DISCONNECT_CHECK_S
+        outcome = await s.wait(t, leave_after_s=0.0, may_leave=lambda: True)
+    assert outcome.reason == "queue_wait"
+
+
+async def test_gone_client_is_never_offered_the_early_leave():
+    w = worker()
+    s = line(w, max_in_flight=1)
+    submit(s)
+    t = submit(s, now=time.time())
+    asked = []
+
+    async def gone():
+        return True
+
+    outcome = await s.wait(t, gone, leave_after_s=0.0, may_leave=lambda: asked.append(1) or True)
+    assert outcome is None and asked == [] and s.waiting == []

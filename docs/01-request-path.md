@@ -9,11 +9,12 @@ What happens to one `POST /v1/chat/completions`, in order. All of it is in `cont
 | 3 | `count_tokens()` (from `tokens.load_counter()`) | Counts prompt tokens with the model's chat template, as vLLM does (not yet checked against the count vLLM reports) | nothing |
 | 4 | `admission.admit()` | The request's own rules: fits the model, tenant has budget, some worker has fresh numbers. Charges the tenant ([03 Admission](03-admission.md)) | `400 too_long_for_model`, `429 tenant_tokens`, `503 no_signal` |
 | 5 | `scheduler.submit()`, `wait()` | Joins the priority line and waits until a worker can take it. For each waiting request, most urgent first, `routing.pick()` chooses a worker with a free slot ([04 Routing](04-routing.md)) and `admission.check_worker()` checks its load ([05 Priority queue](05-priority-queue.md)) | `503 queue_full`, `queue_timeout`, `no_signal`; `429 deadline_unmeetable` |
-| 6 | `forward()` | Sends the request to the worker. Returns the worker's status and body (content-type kept, other headers dropped), plus `X-Worker` (which worker) and `X-Queue-Ms` (time in line). Afterwards `scheduler.release()` frees the worker's slot | `502`/`504` if the worker fails; these also carry both headers |
+| 6 | `forward()` | Sends the request to the worker. Returns the worker's status and body (content-type kept, other headers dropped), plus `X-Worker` (which worker) and `X-Queue-Ms` (time in line). Afterwards `scheduler.release()` frees the worker's slot | `502`/`504` if the worker fails; these also carry both headers, unless a `502 worker_unreachable` went to the fallback (then only `X-Queue-Ms`) |
+| 7 | `overflow_or()` | When the gateway refuses for load (the 503s above, or `502 worker_unreachable`) and overflow is on, sends the request to the fallback model instead. Interactive requests also leave the line after 2 s, if overflow can take them (`Scheduler.wait()`). Every answer carries `X-Via: local` or `overflow` ([06 Overflow](06-overflow.md)) | the local refusal, if overflow is off, over its caps, or fails |
 
 Two things run outside the request:
 
-- **At startup** (`lifespan()`): create the shared HTTP client (600 s read timeout, 30 s connect), load the tokenizer once, create the tenant budgets, build the worker list from `WORKER_URLS`, create the priority line, and start the `/metrics` poller (with its own HTTP client) and the line's re-check. Startup fails if `WORKER_URLS` is empty.
+- **At startup** (`lifespan()`): read the `OVERFLOW_*` settings first, then create the shared HTTP client (600 s read timeout, 30 s connect), load the tokenizer once, create the tenant budgets, build the worker list from `WORKER_URLS`, create the priority line and the overflow client, and start the `/metrics` poller (with its own HTTP client) and the line's re-check. Startup fails if `WORKER_URLS` is empty, or if an `OVERFLOW_*` setting is invalid (for example `OVERFLOW_BASE_URL` without `OVERFLOW_MODEL`; see [06 Overflow](06-overflow.md#spend-limits)).
 - **About every second** (`routing.poll()`): read each worker's `/metrics` into its `WorkerState`.
 - **Every 50 ms** (`Scheduler.run()`): check the line again, so deadlines and new readings take effect when no request arrives or finishes.
 
@@ -29,7 +30,7 @@ Two things run outside the request:
 
 - **400**: the request itself is wrong; retrying won't help.
 - **429**: you asked for too much (over your budget, or a request that couldn't finish within its class's budget even on an idle worker). Slow down.
-- **503**: we are too busy right now (line full, waited too long, or no worker numbers). Retry after `Retry-After` seconds. Later, only 503s will be sent to the overflow model.
+- **503**: we are too busy right now (line full, waited too long, or no worker numbers). Retry after `Retry-After` seconds. When overflow is on, these go to the fallback model instead ([06 Overflow](06-overflow.md)).
 - **502/504**: the worker failed after we sent the request.
 
 ## Errors from the worker

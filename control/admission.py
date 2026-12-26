@@ -51,7 +51,7 @@ QUEUE_WAIT_PER_REQUEST_S = 0.2 # wait added by each request ahead of us
 
 # reason -> (HTTP status, Retry-After seconds or None), from her SHED_HTTP.
 # 429 means "you asked for too much", 503 means "we are too busy right now".
-# Only 503s may go to a fallback model later.
+# 503s (and 502 worker_unreachable) may go to the fallback model (control/overflow.py).
 SHED_HTTP: dict[str, tuple[int, int | None]] = {
     "too_long_for_model": (400, None),
     "tenant_tokens": (429, 2),
@@ -62,6 +62,7 @@ SHED_HTTP: dict[str, tuple[int, int | None]] = {
     "no_headroom": (503, 5),
     "queue_timeout": (503, 2),
     "queue_full": (503, 2),
+    "queue_wait": (503, 2),
 }
 
 MESSAGES = {
@@ -74,6 +75,7 @@ MESSAGES = {
     "no_headroom": "not enough free KV cache for this request",
     "queue_timeout": "waited in line until it could no longer finish before its deadline",
     "queue_full": "the gateway's line is full",
+    "queue_wait": "left the line for the fallback model, which could not answer",
 }
 
 

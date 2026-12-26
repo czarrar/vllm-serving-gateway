@@ -9,8 +9,9 @@ These pages explain what each part of the gateway does and why it was built that
 | [03 Admission](03-admission.md) | Refusing requests that are too long, over budget, or arrive when no worker has numbers; and the worker checks the queue uses |
 | [04 Routing](04-routing.md) | Choosing between the two workers |
 | [05 Priority queue](05-priority-queue.md) | Holding requests until a worker can take them, most urgent first |
+| [06 Overflow](06-overflow.md) | Sending requests we'd refuse for load to a fallback model, within spend caps |
 
-Not built yet: overflow (sending requests we'd shed to a second, fallback model), warmup, Prometheus and Grafana, and the second vLLM worker on EC2. Each gets a page when it lands.
+Not built yet: warmup, Prometheus and Grafana, and the second vLLM worker on EC2. Each gets a page when it lands.
 
 ## The request path
 
@@ -22,18 +23,23 @@ flowchart TD
     G -- fails --> R1["400 model_not_allowed, no_messages,<br/>stream_not_supported, bad_max_tokens,<br/>prompt_too_long, empty_prompt"]
     G -- ok --> T["Count prompt tokens<br/>TinyLlama chat template"]
     T --> A{"Admission<br/>request rules"}
-    A -- fails --> R2["400 too_long_for_model<br/>429 tenant_tokens<br/>503 no_signal"]
+    A -- fails --> R2["400 too_long_for_model<br/>429 tenant_tokens"]
+    A -- "503 no_signal" --> O
     A -- ok --> Q["Priority line<br/>earliest deadline first"]
-    Q -- dropped --> R4["503 queue_full, queue_timeout, no_signal<br/>429 deadline_unmeetable"]
+    Q -- dropped --> R4["429 deadline_unmeetable"]
+    Q -- "503 queue_full, queue_timeout, no_signal;<br/>interactive after 2 s: queue_wait" --> O
     Q --> P{"Pick a worker with a free slot<br/>that passes the worker rules"}
     P -- none yet --> Q
     P -- found --> F["Forward to worker-0 or worker-1"]
-    F -- worker fails --> R3["502 worker_unreachable, worker_error<br/>504 worker_timeout"]
+    F -- worker fails --> R3["502 worker_error<br/>504 worker_timeout"]
+    F -- "502 worker_unreachable" --> O
     F -- answer --> OK["Worker's answer + X-Worker, X-Queue-Ms"]
+    O{"Overflow on,<br/>under its caps?"} -- yes --> FB["Fallback model: X-Via overflow"]
+    O -- "no, or it fails" --> R5["The local refusal + X-Overflow"]
     M["Background: read each worker's /metrics every second"] -.-> P
 ```
 
-Every rejection has the same body, `{"error": {"type": <reason>, "message": ...}}`, and 429 and 503 answers carry a `Retry-After` header (except `deadline_unmeetable`).
+Every rejection has the same body, `{"error": {"type": <reason>, "message": ...}}`, 429 and 503 answers carry a `Retry-After` header (except `deadline_unmeetable`), and every answer carries `X-Via: local` or `overflow`.
 
 ## Where the code came from
 
