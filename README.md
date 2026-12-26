@@ -72,4 +72,4 @@ The gateway and curl stay the same. Not yet run with the new gateway.
 
 ## Credit
 
-Adapted from the instructor's [jigglypuff-code](https://github.com/goabiaryan/jigglypuff-code): Class 5 at [`2576ad3`](https://github.com/goabiaryan/jigglypuff-code/tree/2576ad3b22917d5e645ed35c0cc3e1ae61ea0eef/class5) (gateway forwarding, worker scripts) and Class 6 at [`1b1284a`](https://github.com/goabiaryan/jigglypuff-code/tree/1b1284a3f26f6cae7a6c65bc7f31cab45f6f7f58/class6) (guard, admission rules and shed codes). She said reused lab code needs credit, not a license.
+Adapted from the instructor's [jigglypuff-code](https://github.com/goabiaryan/jigglypuff-code): Class 5 at [`2576ad3`](https://github.com/goabiaryan/jigglypuff-code/tree/2576ad3b22917d5e645ed35c0cc3e1ae61ea0eef/class5) (gateway forwarding, worker scripts) and Class 6 at [`1b1284a`](https://github.com/goabiaryan/jigglypuff-code/tree/1b1284a3f26f6cae7a6c65bc7f31cab45f6f7f58/class6) (guard, admission rules and shed codes).
