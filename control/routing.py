@@ -1,0 +1,175 @@
+"""Routing: which worker gets the request.
+
+Policy: least-loaded. The load score is the instructor's Class 6
+score_load() (class6/gateway/signals.py): (waiting + running) / max_num_seqs
++ KV usage, lower is better. Reading vLLM's /metrics is adapted from her
+parse_vllm_metrics() (class6/router/pools.py).
+
+Why not her power of two choices (sample two workers at random, take the
+better one)? With exactly two workers it samples both every time, so it is
+least-loaded. Its other benefit, stopping many router copies that read the
+same stale numbers from herding onto one worker, doesn't apply: we run one
+gateway. Prefix-aware routing (her level 3) needs to know what each worker
+has cached; we decide on it after measuring the RAG app's prompts.
+
+Staleness: /metrics is read once a second, and requests arrive faster than
+that. So the gateway also counts requests it has sent to each worker and not
+yet heard back from (in_flight), and the score uses whichever is larger,
+vLLM's waiting + running or in_flight. Each one adds only 1/256 to the score,
+while KV usage stays frozen until the next read, so this spreads a burst
+only when the two workers' scores are close: a worker reading 3% less KV
+still takes about the first 8 requests of a burst. Admission has the same
+gap: its headroom and queue rules also use the last reading.
+
+Changes from hers:
+- reads only the three gauges routing and admission use
+- adds up waiting and running over all series and keeps the highest KV usage
+  (vLLM writes one series per engine); hers keeps the first series
+- no gpu_cache_usage_perc fallback or percent rescaling: vLLM 0.13, the
+  version on our box, only exports kv_cache_usage_perc, as a 0-1 fraction
+- skips a worker that fails an admission rule when the other can take the
+  request; hers drops "saturating" workers (KV more than 80% used)
+- a worker whose /metrics read fails, or that refuses a connection, has no
+  numbers until the next good read, so it gets no traffic (hers marks it
+  unhealthy)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import time
+from dataclasses import dataclass
+
+import httpx
+
+from control import admission
+from control.admission import WorkerState
+
+# vLLM 0.13's default batch limit on GPUs under 70 GB, such as our A10G.
+# Change it if we start vLLM with --max-num-seqs.
+# Hers is 8 (her lab's --max-num-seqs).
+MAX_NUM_SEQS = 256
+SCRAPE_INTERVAL_S = 1.0  # how often we read each worker's /metrics, as in hers
+SCRAPE_TIMEOUT_S = 2.0
+
+# vLLM metric name -> our field
+GAUGES = {
+    "vllm:num_requests_waiting": "waiting",
+    "vllm:num_requests_running": "running",
+    "vllm:kv_cache_usage_perc": "kv_usage",
+}
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Worker:
+    name: str
+    url: str
+    state: WorkerState | None = None  # last /metrics reading; None = no numbers
+    in_flight: int = 0                # requests sent here, answer not back yet
+
+    def requests(self) -> int:
+        reported = 0 if self.state is None else self.state.waiting + self.state.running
+        return max(reported, self.in_flight)
+
+
+def load(worker: Worker) -> float:
+    """Her score_load(): share of the batch in use plus share of the KV cache in use."""
+    kv_usage = 0.0 if worker.state is None else worker.state.kv_usage
+    return worker.requests() / MAX_NUM_SEQS + kv_usage
+
+
+def pick(
+    workers: list[Worker],
+    *,
+    prompt_tokens: int,
+    max_tokens: int,
+    timeout_s: float = admission.DEFAULT_TIMEOUT_S,
+    now: float,
+) -> Worker | None:
+    """The least-loaded worker that passes admission's worker rules.
+
+    If none passes, the least-loaded one anyway, so admission reports why.
+    None if no worker has fresh numbers. Ties go to the first worker listed.
+    """
+    fresh = [
+        w for w in workers
+        if w.state is not None and now - w.state.measured_at <= admission.STALE_S
+    ]
+    if not fresh:
+        return None
+    ranked = sorted(fresh, key=load)  # sorted() keeps list order on ties
+    for worker in ranked:
+        if admission.check_worker(
+            worker.state, prompt_tokens, max_tokens, timeout_s=timeout_s, now=now
+        ).ok:
+            return worker
+    return ranked[0]
+
+
+def parse_metrics(text: str) -> dict[str, float]:
+    """Pull our three gauges out of vLLM's Prometheus text."""
+    out: dict[str, float] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        name = line.split("{", 1)[0].split(None, 1)[0]
+        field = GAUGES.get(name)
+        if field is None:
+            continue
+        # After the name and {labels} come the value and an optional timestamp.
+        rest = line[line.rindex("}") + 1:] if "}" in line else line[len(name):]
+        try:
+            value = float(rest.split()[0])
+        except (IndexError, ValueError):
+            continue
+        if not math.isfinite(value):  # Prometheus allows NaN and +Inf
+            continue
+        if field == "kv_usage":
+            out[field] = max(out.get(field, 0.0), value)
+        else:
+            out[field] = out.get(field, 0.0) + value
+    return out
+
+
+async def scrape(client: httpx.AsyncClient, worker: Worker, kv_capacity_tokens: int) -> None:
+    """Read one worker's /metrics into worker.state; None if the read fails.
+    Never raises (except on cancel), so one bad read can't stop poll()."""
+    try:
+        await _read(client, worker, kv_capacity_tokens)
+    except httpx.HTTPError:
+        worker.state = None
+    except Exception:
+        log.exception("reading %s /metrics failed", worker.name)
+        worker.state = None
+
+
+async def _read(client: httpx.AsyncClient, worker: Worker, kv_capacity_tokens: int) -> None:
+    resp = await client.get(f"{worker.url}/metrics", timeout=SCRAPE_TIMEOUT_S)
+    resp.raise_for_status()
+    found = parse_metrics(resp.text)
+    if not set(GAUGES.values()) <= found.keys():  # still starting, or not vLLM
+        worker.state = None
+        return
+    worker.state = WorkerState(
+        kv_capacity_tokens=kv_capacity_tokens,
+        measured_at=time.time(),
+        kv_usage=found["kv_usage"],
+        waiting=int(found["waiting"]),
+        running=int(found["running"]),
+    )
+
+
+async def poll(
+    client: httpx.AsyncClient,
+    workers: list[Worker],
+    kv_capacity_tokens: int,
+    interval_s: float = SCRAPE_INTERVAL_S,
+) -> None:
+    """Read every worker's /metrics, wait, repeat. Runs until cancelled."""
+    while True:
+        await asyncio.gather(*(scrape(client, w, kv_capacity_tokens) for w in workers))
+        await asyncio.sleep(interval_s)

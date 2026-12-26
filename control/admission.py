@@ -1,16 +1,21 @@
 """Admission: can we take this request right now?
 
-Runs after the guard and before the request goes to a worker. Rules, their
-order and the reason -> HTTP status table follow the instructor's Class 6
-gateway (class6/gateway/signals.py: should_shed(), estimate_total(),
-SHED_HTTP; class6/gateway/admission.py: Gateway.handle()). Changes from hers:
-- one worker for now; routing across two workers comes next
-- worker numbers are fixed settings for now; the routing step reads them
-  from vLLM's /metrics. Until then queue wait and time per token are always
-  her placeholder constants (hers switch to measured values when available)
+Runs after the guard. The router (control/routing.py) picks a worker first;
+admission then checks that worker. Rules, their order and the reason -> HTTP
+status table follow the instructor's Class 6 gateway
+(class6/gateway/signals.py: should_shed(), estimate_total(), SHED_HTTP;
+class6/gateway/admission.py: Gateway.handle()). Changes from hers:
+- rules check the one worker the router picked; hers checks the fleet as a
+  whole (highest KV usage, total waiting, headroom summed over replicas)
+- worker numbers come from vLLM's /metrics, read once a second, and are not
+  adjusted for requests sent since (hers aren't either), so a burst between
+  two reads can pass the headroom and queue rules on one worker. Queue wait
+  and time per token are still her placeholder constants (hers switch to
+  measured values when vLLM reports them)
 - free KV is counted in tokens the cache can hold (vLLM prints this at
   startup), not her free fraction x max_model_len
-- unknown KV usage is not modelled yet (hers skips such a worker)
+- a worker with no numbers (unreachable, or not read yet) is `no_signal`,
+  the same as stale numbers
 - new first rule: too_long_for_model, prompt + max_tokens over the model's
   context window, which vLLM would reject anyway
 - a tenant is charged only when its request is admitted (hers charges even
@@ -55,7 +60,7 @@ MESSAGES = {
     "too_long_for_model": f"prompt + max_tokens is over the model's {MAX_MODEL_LEN}-token window",
     "tenant_tokens": "tenant is over its tokens-per-minute budget",
     "deadline_unmeetable": "request would not finish before its timeout",
-    "no_signal": "worker load is unknown (numbers are stale)",
+    "no_signal": "worker load is unknown (no fresh numbers from any worker)",
     "kv_pressure": "worker KV cache is nearly full",
     "queue_depth": "too many requests are already waiting",
     "no_headroom": "not enough free KV cache for this request",
@@ -69,6 +74,7 @@ class WorkerState:
     measured_at: float       # when these numbers were read (time.time())
     kv_usage: float = 0.0    # fraction of the cache in use, 0 to 1
     waiting: int = 0         # requests queued inside vLLM
+    running: int = 0         # requests in vLLM's current batch
 
     def free_tokens(self) -> int:
         return int((1.0 - self.kv_usage) * self.kv_capacity_tokens)
@@ -109,8 +115,32 @@ def estimate_seconds(state: WorkerState, prompt_tokens: int, max_tokens: int) ->
     return wait + prompt_tokens / PREFILL_TOKENS_PER_S + max_tokens * INTER_TOKEN_S
 
 
+def check_worker(
+    state: WorkerState | None,
+    prompt_tokens: int,
+    max_tokens: int,
+    *,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    now: float,
+) -> Decision:
+    """The rules about one worker's load. The router also uses this to skip
+    a worker that can't take the request."""
+    if state is None or now - state.measured_at > STALE_S:
+        return _shed("no_signal")
+    if state.kv_usage > KV_PRESSURE:
+        return _shed("kv_pressure")
+    if state.waiting > WAITING_CEILING:
+        return _shed("queue_depth")
+    if state.free_tokens() < prompt_tokens + max_tokens:
+        return _shed("no_headroom")
+    estimate = estimate_seconds(state, prompt_tokens, max_tokens)
+    if estimate > timeout_s:
+        return _shed("deadline_unmeetable", estimate)
+    return Decision(True, estimate_s=estimate)
+
+
 def admit(
-    state: WorkerState,
+    state: WorkerState | None,
     budget: TenantBudget,
     *,
     tenant: str,
@@ -119,7 +149,8 @@ def admit(
     timeout_s: float = DEFAULT_TIMEOUT_S,
     now: float | None = None,
 ) -> Decision:
-    """Check each rule in order; the first one that fails decides the rejection."""
+    """Check each rule in order; the first one that fails decides the rejection.
+    `state` is the picked worker's numbers, or None if no worker has any."""
     now = time.time() if now is None else now
     need = prompt_tokens + max_tokens  # KV tokens the request holds at its longest
 
@@ -127,20 +158,10 @@ def admit(
         return _shed("too_long_for_model")
     if budget.left(tenant, now) < need:
         return _shed("tenant_tokens")
-    if now - state.measured_at > STALE_S:
-        return _shed("no_signal")
-    if state.kv_usage > KV_PRESSURE:
-        return _shed("kv_pressure")
-    if state.waiting > WAITING_CEILING:
-        return _shed("queue_depth")
-    if state.free_tokens() < need:
-        return _shed("no_headroom")
-    estimate = estimate_seconds(state, prompt_tokens, max_tokens)
-    if estimate > timeout_s:
-        return _shed("deadline_unmeetable", estimate)
-
-    budget.spend(tenant, need, now)
-    return Decision(True, estimate_s=estimate)
+    decision = check_worker(state, prompt_tokens, max_tokens, timeout_s=timeout_s, now=now)
+    if decision.ok:
+        budget.spend(tenant, need, now)
+    return decision
 
 
 def _shed(reason: str, estimate: float | None = None) -> Decision:

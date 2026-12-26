@@ -82,3 +82,13 @@ def test_unmeetable_deadline_is_429():
 def test_longer_than_model_window_is_400():
     d = ask(prompt_tokens=MAX_MODEL_LEN - 100, max_tokens=101)
     assert (d.status, d.reason, d.retry_after_s) == (400, "too_long_for_model", None)
+
+
+def test_no_worker_numbers_is_503_no_signal():
+    d = admit(None, TenantBudget(), tenant="alice", prompt_tokens=100, max_tokens=100, now=NOW)
+    assert (d.status, d.reason, d.retry_after_s) == (503, "no_signal", 1)
+
+
+def test_tenant_rule_comes_before_worker_rules():
+    d = admit(None, TenantBudget(tokens_per_min=100), tenant="alice", prompt_tokens=100, max_tokens=100, now=NOW)
+    assert d.reason == "tenant_tokens"
