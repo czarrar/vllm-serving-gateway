@@ -6,10 +6,11 @@ These pages explain what each part of the gateway does and why it was built that
 |---|---|
 | [01 Request path](01-request-path.md) | One request end to end, and which file handles each step |
 | [02 Guard](02-guard.md) | Rejecting malformed or oversized requests before they cost anything |
-| [03 Admission](03-admission.md) | Saying no when a tenant is over budget or the picked worker is too busy |
+| [03 Admission](03-admission.md) | Refusing requests that are too long, over budget, or arrive when no worker has numbers; and the worker checks the queue uses |
 | [04 Routing](04-routing.md) | Choosing between the two workers |
+| [05 Priority queue](05-priority-queue.md) | Holding requests until a worker can take them, most urgent first |
 
-Not built yet: priority queue, overflow (sending requests we'd shed to a second, fallback model), warmup, Prometheus and Grafana, and the second vLLM worker on EC2. Each gets a page when it lands.
+Not built yet: overflow (sending requests we'd shed to a second, fallback model), warmup, Prometheus and Grafana, and the second vLLM worker on EC2. Each gets a page when it lands.
 
 ## The request path
 
@@ -20,12 +21,15 @@ flowchart TD
     J -- yes --> G{"Guard"}
     G -- fails --> R1["400 model_not_allowed, no_messages,<br/>stream_not_supported, bad_max_tokens,<br/>prompt_too_long, empty_prompt"]
     G -- ok --> T["Count prompt tokens<br/>TinyLlama chat template"]
-    T --> P["Router picks a worker<br/>least-loaded with fresh numbers"]
-    P --> A{"Admission"}
-    A -- fails --> R2["400 too_long_for_model<br/>429 tenant_tokens, deadline_unmeetable<br/>503 no_signal, kv_pressure,<br/>queue_depth, no_headroom"]
-    A -- ok --> F["Forward to worker-0 or worker-1"]
+    T --> A{"Admission<br/>request rules"}
+    A -- fails --> R2["400 too_long_for_model<br/>429 tenant_tokens<br/>503 no_signal"]
+    A -- ok --> Q["Priority line<br/>earliest deadline first"]
+    Q -- dropped --> R4["503 queue_full, queue_timeout, no_signal<br/>429 deadline_unmeetable"]
+    Q --> P{"Pick a worker with a free slot<br/>that passes the worker rules"}
+    P -- none yet --> Q
+    P -- found --> F["Forward to worker-0 or worker-1"]
     F -- worker fails --> R3["502 worker_unreachable, worker_error<br/>504 worker_timeout"]
-    F -- answer --> OK["Worker's answer + X-Worker header"]
+    F -- answer --> OK["Worker's answer + X-Worker, X-Queue-Ms"]
     M["Background: read each worker's /metrics every second"] -.-> P
 ```
 

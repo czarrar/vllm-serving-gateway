@@ -63,14 +63,44 @@ def test_picks_least_loaded():
     assert pick([busy, quiet]) is quiet
 
 
-def test_tie_goes_to_first_listed():
-    a, b = worker("a"), worker("b")
-    assert pick([a, b]) is a
+def test_near_tie_is_a_random_choice(fixed_tie_break):
+    # 0.005 apart is inside TIE_MARGIN: both are offered, least-loaded first.
+    a, b = worker("a", kv_usage=0.305), worker("b", kv_usage=0.30)
+    pick([a, b])
+    assert fixed_tie_break.offered == [[b, a]]
 
 
-def test_in_flight_breaks_a_tie_between_reads():
-    a, b = worker("a", in_flight=1), worker("b")
+def test_clear_gap_is_not_a_tie(fixed_tie_break):
+    a, b = worker("a", kv_usage=0.32), worker("b", kv_usage=0.30)
     assert pick([a, b]) is b
+    assert fixed_tie_break.offered == [[b]]
+
+
+def test_near_tie_really_picks_both(monkeypatch):
+    import random
+    monkeypatch.setattr(routing, "RNG", random.Random(7))
+    a, b = worker("a"), worker("b")
+    assert {pick([a, b]).name for _ in range(50)} == {"a", "b"}
+
+
+def test_tie_only_among_workers_that_pass_the_rules(fixed_tie_break):
+    full = worker("full", kv_usage=admission.KV_PRESSURE + 0.005)
+    ok = worker("ok", kv_usage=admission.KV_PRESSURE - 0.004)
+    assert pick([full, ok]) is ok
+    assert fixed_tie_break.offered == [[ok]]
+
+
+def test_in_flight_separates_workers_beyond_the_margin():
+    # 3 requests in flight is 3/256 = 0.0117, more than TIE_MARGIN.
+    a, b = worker("a", in_flight=3), worker("b")
+    assert pick([a, b]) is b
+
+
+def test_fresh_drops_missing_and_stale_numbers():
+    gone = routing.Worker("gone", "http://gone")
+    stale = routing.Worker("stale", "http://stale", WorkerState(10_000, NOW - admission.STALE_S - 1))
+    ok = worker("ok")
+    assert routing.fresh([gone, stale, ok], NOW) == [ok]
 
 
 def test_skips_workers_without_fresh_numbers():
@@ -93,9 +123,7 @@ def test_when_no_worker_can_take_it_returns_least_loaded_for_the_reason():
     b = worker("b", kv_usage=0.97)
     chosen = pick([a, b])
     assert chosen is a
-    d = admission.admit(chosen.state, admission.TenantBudget(), tenant="t",
-                        prompt_tokens=100, max_tokens=100, now=NOW)
-    assert d.reason == "kv_pressure"
+    assert admission.check_worker(chosen.state, 100, 100, now=NOW).reason == "kv_pressure"
 
 
 @pytest.mark.parametrize(

@@ -1,17 +1,18 @@
 # 04 Routing
 
-`control/routing.py`. Chooses which worker gets the request (`pick()`), and keeps each worker's load numbers current (`poll()`, `scrape()`).
+`control/routing.py`. Chooses which worker gets the request (`pick()`), and keeps each worker's load numbers current (`poll()`, `scrape()`). The priority queue calls `pick()` when it is ready to send a request, offering only workers with a free slot ([05 Priority queue](05-priority-queue.md)).
 
 The load score is the instructor's Class 6 `score_load()` (`gateway/signals.py`). Reading `/metrics` is adapted from her `parse_vllm_metrics()` (`router/pools.py`).
 
 ## How a worker is picked
 
-1. Keep workers whose last reading is at most 5 s old. If none, return no worker; admission answers `503 no_signal` (after its too-long and tenant rules).
+1. Keep workers whose last reading is at most 5 s old (`fresh()`). If none, return no worker; the request keeps waiting.
 2. Rank them by load, lowest first: (requests ÷ 256) + KV usage. Requests is vLLM's waiting + running, or the gateway's own count of requests sent and not yet answered (`in_flight`), whichever is larger.
-3. Return the first one that passes admission's worker rules (`check_worker()`).
-4. If none passes, return the least-loaded anyway, so admission reports why it's refused.
+3. Keep the ones that pass admission's worker rules (`check_worker()`).
+4. **Near ties are random.** Among those, every worker within 0.01 of the best score is equally likely (`TIE_MARGIN`; 0.01 is one point of KV usage, or about 2 to 3 requests).
+5. If none passes, return the least-loaded anyway, so the caller can see which rule failed. The queue then leaves the request waiting.
 
-Ties go to the first worker listed in `WORKER_URLS`. (Hers are effectively random, since power of two choices samples at random.)
+**Why random near ties.** KV usage is up to a second old and moves a point or two between readings, so a smaller gap says nothing about which worker is really less busy. Always taking the first would send every such request to `worker-0`. The cost: during a burst the two workers can drift up to 0.01 apart (2 to 3 requests) before `in_flight` forces the next one to the other worker.
 
 **256** is vLLM 0.13's default `max_num_seqs` (how many requests run in one batch) on GPUs under 70 GB, such as our A10G. Hers is 8, her lab's setting. Change it if we start vLLM with `--max-num-seqs`.
 
@@ -44,6 +45,7 @@ An unexpected error in one read is logged and treated as a failed read, so the p
 | | | Prefix-aware (route to the worker that has the prompt cached) | Needs to know what each worker has cached. Worth it only if the RAG app's prompts share long prefixes; decided after measuring them. |
 | Load score | Her `score_load()` | Our own | It mixes batch use and KV use, the two limits a vLLM worker hits. Keeps us comparable to her lab. |
 | Between readings | Also count `in_flight` | Readings only | Requests arrive faster than once a second. Without it, every request in a burst sees the same idle reading. |
+| Near ties | Random among workers within 0.01 of the best | First in `WORKER_URLS` (our first version) | Gaps that small are within the noise of a stale reading; a fixed order biases every close call toward `worker-0`. |
 | Worker that fails a rule | Skip it if the other can take the request | Her rule: drop workers with KV over 80% | Uses admission's own rules, so routing and admission can't disagree about what "too busy" means. |
 | Several engine lines | Add up counts, keep highest KV | Hers: keep the first line | Correct if vLLM ever runs more than one engine per worker. |
 | Metric names | `kv_cache_usage_perc` only, as 0 to 1 | Her `gpu_cache_usage_perc` fallback and percent rescaling | vLLM 0.13, the version on our box, exports only the new name, as a fraction. |
@@ -51,12 +53,12 @@ An unexpected error in one read is logged and treated as a failed read, so the p
 
 ## Known gaps
 
-- **`in_flight` is a weak correction.** Each request adds 1/256 to the score, while KV usage stays at its last reading. So it spreads a burst only when the two workers' scores are close: a worker reading 3% less KV still takes about the first 8 requests of a burst.
+- **`in_flight` is a weak correction.** Each request adds 1/256 to the score, while KV usage stays at its last reading. So it spreads a burst only when the two workers' scores are close: a worker reading 3% less KV still takes about the first 6 requests of a burst, until the gap is inside the 0.01 tie margin. The queue's slot cap (16 per worker) is the hard limit.
 - **A worker that accepts connections but hangs** keeps getting traffic until its `/metrics` read fails too. Its requests end in `504 worker_timeout` after 600 s.
 - **Not yet run against real vLLM.** The parser is tested on text shaped like vLLM 0.13's `/metrics`, and the metric names were checked against vLLM 0.13's source.
 
 ## Tests
 
-`tests/test_routing.py`: parsing (adding up series, junk lines, NaN and infinity), the load score, `in_flight`, picking, skipping stale or failing workers, scrape results and the poller surviving a bad read. `tests/test_gateway.py`: least-loaded through the gateway, a worker without numbers getting no traffic, `503 no_signal` when none has numbers, a burst spreading across both workers, and a failed connection taking a worker out until its next read. Turning `in_flight` off (tried by hand) makes three of these fail.
+`tests/test_routing.py`: parsing (adding up series, junk lines, NaN and infinity), the load score, `in_flight`, picking, near ties offered together and a clear gap not, ties only among workers that pass the rules, both workers really chosen over many picks, skipping stale or failing workers, scrape results and the poller surviving a bad read. Every other test pins the random choice to the least-loaded worker (`tests/conftest.py`), so results repeat. `tests/test_gateway.py`: least-loaded through the gateway, a worker without numbers getting no traffic, `503 no_signal` when none has numbers, a burst spreading across both workers, and a failed connection taking a worker out until its next read. Turning `in_flight` off (tried by hand) makes three of these fail.
 
 To see it live, see the main [README](../README.md).

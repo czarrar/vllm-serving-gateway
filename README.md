@@ -1,26 +1,27 @@
 # Inference final project
 
-Request path today: `curl → our gateway (guard → pick a worker → admission) → one of two workers`. On your Mac the workers are fakes that return a canned answer. The priority queue, overflow (a second, fallback model), warmup and monitoring come next, one reviewed step at a time.
+Request path today: `curl → our gateway (guard → admission → priority line → pick a worker) → one of two workers`. On your Mac the workers are fakes that return a canned answer. Overflow (a second, fallback model), warmup and monitoring come next, one reviewed step at a time.
 
 ## Files
 
 | File | What it is | Source |
 |---|---|---|
-| `control/gateway.py` | Our gateway: guard each request, count its tokens, pick a worker, admit it, forward it | Ours; forwarding pattern from Class 5 `gateway.py` |
+| `control/gateway.py` | Our gateway: guard each request, count its tokens, admit it, queue it, forward it | Ours; forwarding pattern from Class 5 `gateway.py` |
 | `control/guard.py` | Rejects bad requests before they reach the GPU | Adapted from Class 6 `app/guardrails.py` |
 | `control/tokens.py` | Counts prompt tokens with TinyLlama's chat template and tokenizer | Ours |
-| `control/admission.py` | Sheds requests we can't handle right now: tenant budget, KV memory, queue, deadline | Adapted from Class 6 `gateway/signals.py` and `gateway/admission.py` |
-| `control/routing.py` | Reads each worker's `/metrics` about once a second and picks the least-loaded worker | Load score from Class 6 `gateway/signals.py`, metrics parsing from `router/pools.py` |
+| `control/admission.py` | Refuses requests that are too long or over the tenant budget; checks each worker's load before the line sends there | Adapted from Class 6 `gateway/signals.py` and `gateway/admission.py` |
+| `control/routing.py` | Reads each worker's `/metrics` about once a second and picks the least-loaded worker (random on near ties) | Load score from Class 6 `gateway/signals.py`, metrics parsing from `router/pools.py` |
+| `control/scheduler.py` | The priority line: earliest deadline first, interactive tenants ahead of batch, at most 16 requests per worker | Ours; deadline drop idea from Class 6 `gateway/admission.py` |
 | `cluster/mock_worker.py` | Fake vLLM worker for local tests, with a vLLM-style `/metrics` | Ours |
 | `cluster/baseline.sh`, `cluster/_common.sh` | Start the real vLLM worker on EC2 | Class 5, bound to `127.0.0.1` |
-| `tests/` | Guard, admission, routing, token and gateway tests. No servers needed; the token test downloads the tokenizer once (skipped offline) | Ours |
+| `tests/` | Guard, admission, routing, queue, token and gateway tests. No servers needed; the token test downloads the tokenizer once (skipped offline) | Ours |
 | `reference/class5/` | The instructor's Class 5 gateway, unchanged, kept to compare against. Nothing runs from here | Class 5 |
 | `DESIGN.md`, `docs/` | The design summary and a page per component | Ours |
 | `experiments.md` | Optional experiments, parked until the required project works | |
 
 ## How it works
 
-[`DESIGN.md`](DESIGN.md) is the one-page summary of the design and its decisions. [`docs/`](docs/README.md) has a page per component: the [request path](docs/01-request-path.md), [guard](docs/02-guard.md), [admission](docs/03-admission.md) and [routing](docs/04-routing.md), each with its rules, decisions, known gaps and tests.
+[`DESIGN.md`](DESIGN.md) is the one-page summary of the design and its decisions. [`docs/`](docs/README.md) has a page per component: the [request path](docs/01-request-path.md), [guard](docs/02-guard.md), [admission](docs/03-admission.md), [routing](docs/04-routing.md) and [priority queue](docs/05-priority-queue.md), each with its rules, decisions, known gaps and tests.
 
 ## Run it on your Mac
 
@@ -53,7 +54,9 @@ curl -s http://127.0.0.1:8766/v1/chat/completions \
 
 Send several at once (end the curl with `&` and repeat it) to see them split across `worker-0` and `worker-1`. Stop one worker and, after its next missed reading (about a second), all traffic goes to the other; a request sent in that gap gets `502 worker_unreachable` and also takes the worker out. Stop both to see `503 no_signal`. Change the model to `gpt-5` to see a `400 model_not_allowed`. Add `-H 'X-Tenant: batch'` and repeat the request about 20 times to see `429 tenant_tokens`; another tenant still gets through.
 
-Settings (environment variables): `WORKER_URLS` (comma-separated, default `http://127.0.0.1:8000,http://127.0.0.1:8001`), `SERVED_MODEL` (default `texttinyllama`), `TOKENIZER` (default `TinyLlama/TinyLlama-1.1B-Chat-v1.0`) and `KV_CAPACITY_TOKENS` (per worker, default `100000`, a placeholder until we read vLLM's startup log). The gateway downloads the tokenizer (a few MB) from Hugging Face on first start.
+To see the priority line, start the gateway with `MAX_IN_FLIGHT=1` (one request per worker at a time), send six requests at once, then two more with `-H 'X-Tenant: chat'`. Add `-i` to see `x-queue-ms`: the chat requests go out next, ahead of the batch requests that arrived first.
+
+Settings (environment variables): `WORKER_URLS` (comma-separated, default `http://127.0.0.1:8000,http://127.0.0.1:8001`), `SERVED_MODEL` (default `texttinyllama`), `TOKENIZER` (default `TinyLlama/TinyLlama-1.1B-Chat-v1.0`), `KV_CAPACITY_TOKENS` (per worker, default `100000`, a placeholder until we read vLLM's startup log), `INTERACTIVE_TENANTS` (comma-separated, default `chat`; everyone else is batch) and `MAX_IN_FLIGHT` (requests per worker at a time, default `16`). The gateway downloads the tokenizer (a few MB) from Hugging Face on first start.
 
 If the venv is missing: `uv venv --python 3.12 && uv pip install -r requirements.txt`.
 

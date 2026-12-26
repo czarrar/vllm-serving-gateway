@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from cluster import mock_worker
-from control import admission, gateway, routing
+from control import admission, gateway, routing, scheduler
 
 GOOD = {"model": "texttinyllama", "messages": [{"role": "user", "content": "What is prefill?"}]}
 FRESH = object()  # stands for "fresh numbers, idle worker" in call_gateway()
@@ -23,18 +23,23 @@ def call_gateway(
     worker_transport: httpx.AsyncBaseTransport,
     tokens_per_min: int = 10_000,
     states=(FRESH, FRESH),
+    max_in_flight: int = scheduler.MAX_IN_FLIGHT,
 ) -> httpx.AsyncClient:
-    """Set up the gateway's state the way lifespan() does, minus the /metrics poller:
-    two workers (http://w0, http://w1) with the given numbers, and a stand-in token
-    counter (4 characters per token) so tests need no tokenizer. Return a client for
-    the gateway."""
-    gateway.app.state.client = httpx.AsyncClient(transport=worker_transport)
-    gateway.app.state.count_tokens = lambda messages: sum(len(m["content"]) for m in messages) // 4
-    gateway.app.state.budget = admission.TenantBudget(tokens_per_min)
-    gateway.app.state.workers = [
+    """Set up the gateway's state the way lifespan() does, minus the background
+    tasks (/metrics poller, line re-check): workers (http://w0, http://w1, ...)
+    with the given numbers, and a stand-in token counter (4 characters per
+    token) so tests need no tokenizer. Tenant "chat" is interactive. Return a
+    client for the gateway."""
+    state = gateway.app.state
+    state.client = httpx.AsyncClient(transport=worker_transport)
+    state.count_tokens = lambda messages: sum(len(m["content"]) for m in messages) // 4
+    state.budget = admission.TenantBudget(tokens_per_min)
+    state.workers = [
         routing.Worker(f"worker-{i}", f"http://w{i}", idle() if s is FRESH else s)
         for i, s in enumerate(states)
     ]
+    state.interactive = frozenset({"chat"})
+    state.scheduler = scheduler.Scheduler(state.workers, state.budget, max_in_flight=max_in_flight)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway.app), base_url="http://gw")
 
 
@@ -192,3 +197,122 @@ def test_empty_worker_urls_fail_at_startup():
 def test_make_workers_reads_comma_separated_urls():
     workers = gateway.make_workers(" http://a:8000/ , http://b:8001,")
     assert [(w.name, w.url) for w in workers] == [("worker-0", "http://a:8000"), ("worker-1", "http://b:8001")]
+
+
+def ask(content: str) -> dict:
+    return {**GOOD, "messages": [{"role": "user", "content": content}]}
+
+
+async def wait_until(check, timeout_s=2.0):
+    with anyio.fail_after(timeout_s):
+        while not check():
+            await asyncio.sleep(0.005)
+
+
+@pytest.mark.anyio
+async def test_interactive_tenant_jumps_the_line():
+    """One worker, one slot: while the first request runs, a batch request and then a
+    chat request wait. When the slot frees, chat goes first."""
+    order, gate = [], asyncio.Event()
+
+    async def worker(req):
+        order.append(req.content.decode())
+        await gate.wait()
+        return httpx.Response(200, json={})
+
+    async with call_gateway(httpx.MockTransport(worker), states=(FRESH,), max_in_flight=1) as gw:
+        line = gateway.app.state.scheduler
+        first = asyncio.create_task(gw.post("/v1/chat/completions", json=ask("first")))
+        await wait_until(lambda: len(order) == 1)
+        batch = asyncio.create_task(
+            gw.post("/v1/chat/completions", json=ask("batch"), headers={"X-Tenant": "evals"}))
+        await wait_until(lambda: len(line.waiting) == 1)
+        chat = asyncio.create_task(
+            gw.post("/v1/chat/completions", json=ask("chat"), headers={"X-Tenant": "chat"}))
+        await wait_until(lambda: len(line.waiting) == 2)
+        gate.set()
+        answers = await asyncio.gather(first, batch, chat)
+    assert [a.status_code for a in answers] == [200, 200, 200]
+    assert ["first" in o for o in order] == [True, False, False]
+    assert "chat" in order[1] and "batch" in order[2]
+    assert int(answers[2].headers["X-Queue-Ms"]) >= 0
+    assert gateway.app.state.workers[0].in_flight == 0
+
+
+@pytest.mark.anyio
+async def test_full_line_is_503_queue_full():
+    gate = asyncio.Event()
+
+    async def worker(req):
+        await gate.wait()
+        return httpx.Response(200, json={})
+
+    async with call_gateway(httpx.MockTransport(worker), states=(FRESH,), max_in_flight=1) as gw:
+        line = gateway.app.state.scheduler
+        line.max_queue = 1
+        held = [asyncio.create_task(gw.post("/v1/chat/completions", json=GOOD)) for _ in range(2)]
+        await wait_until(lambda: len(line.waiting) == 1)
+        r = await gw.post("/v1/chat/completions", json=GOOD)
+        gate.set()
+        await asyncio.gather(*held)
+    assert (r.status_code, r.json()["error"]["type"], r.headers["Retry-After"]) == (503, "queue_full", "2")
+
+
+@pytest.mark.anyio
+async def test_answer_carries_time_in_line():
+    async with call_gateway(recorder([])) as gw:
+        r = await gw.post("/v1/chat/completions", json=GOOD)
+    assert r.headers["X-Queue-Ms"] == "0"
+
+
+def test_interactive_tenants_read_from_comma_list():
+    assert gateway.interactive_set(" chat, rag ,,") == frozenset({"chat", "rag"})
+
+
+@pytest.mark.anyio
+async def test_client_that_disconnects_in_line_is_taken_out(monkeypatch):
+    """Raw ASGI call: the client sends its body, then hangs up while waiting for a slot."""
+    monkeypatch.setattr(scheduler, "DISCONNECT_CHECK_S", 0.01)
+    gate = asyncio.Event()
+
+    async def worker(req):
+        await gate.wait()
+        return httpx.Response(200, json={})
+
+    async with call_gateway(httpx.MockTransport(worker), states=(FRESH,), max_in_flight=1) as gw:
+        state = gateway.app.state
+        first = asyncio.create_task(gw.post("/v1/chat/completions", json=GOOD))
+        await wait_until(lambda: state.workers[0].in_flight == 1)
+
+        body = httpx.Request("POST", "http://gw", json=GOOD).read()
+        messages = [{"type": "http.request", "body": body, "more_body": False}]
+        hung_up = asyncio.Event()
+
+        async def receive():
+            if messages:
+                return messages.pop(0)
+            await hung_up.wait()
+            return {"type": "http.disconnect"}
+
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+            "scheme": "http", "path": "/v1/chat/completions", "raw_path": b"/v1/chat/completions",
+            "query_string": b"", "root_path": "", "headers": [(b"content-type", b"application/json")],
+            "client": ("test", 1), "server": ("gw", 80),
+        }
+        call = asyncio.create_task(gateway.app(scope, receive, send))
+        await wait_until(lambda: len(state.scheduler.waiting) == 1)
+        left = state.budget.left("default", time.time())  # after it was charged
+        hung_up.set()
+        with anyio.fail_after(2):
+            await call
+        assert state.scheduler.waiting == []
+        assert state.workers[0].in_flight == 1  # only the first request's slot
+        assert state.budget.left("default", time.time()) >= left + 4 + 512
+        gate.set()
+        await first

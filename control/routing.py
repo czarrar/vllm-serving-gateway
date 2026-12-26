@@ -5,6 +5,15 @@ score_load() (class6/gateway/signals.py): (waiting + running) / max_num_seqs
 + KV usage, lower is better. Reading vLLM's /metrics is adapted from her
 parse_vllm_metrics() (class6/router/pools.py).
 
+Near ties go to a random worker: any worker whose score is within
+TIE_MARGIN (0.01, about one point of KV usage or 2-3 requests) of the best
+is equally likely. KV usage is up to a second old and moves by a point or
+two between reads, so a smaller gap than that says nothing about which
+worker is really less busy; always taking the first one would send every
+such request to worker-0. The cost: during a burst the two workers can
+drift up to TIE_MARGIN apart (2-3 requests) before in_flight forces the
+next request to the other one.
+
 Why not her power of two choices (sample two workers at random, take the
 better one)? With exactly two workers it samples both every time, so it is
 least-loaded. Its other benefit, stopping many router copies that read the
@@ -18,7 +27,8 @@ yet heard back from (in_flight), and the score uses whichever is larger,
 vLLM's waiting + running or in_flight. Each one adds only 1/256 to the score,
 while KV usage stays frozen until the next read, so this spreads a burst
 only when the two workers' scores are close: a worker reading 3% less KV
-still takes about the first 8 requests of a burst. Admission has the same
+still takes about the first 6 requests of a burst (until the gap is inside
+TIE_MARGIN; after that the picks are random between the two). Admission has the same
 gap: its headroom and queue rules also use the last reading.
 
 Changes from hers:
@@ -29,6 +39,7 @@ Changes from hers:
   version on our box, only exports kv_cache_usage_perc, as a 0-1 fraction
 - skips a worker that fails an admission rule when the other can take the
   request; hers drops "saturating" workers (KV more than 80% used)
+- near ties are broken at random; hers takes the first worker listed
 - a worker whose /metrics read fails, or that refuses a connection, has no
   numbers until the next good read, so it gets no traffic (hers marks it
   unhealthy)
@@ -39,6 +50,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import random
 import time
 from dataclasses import dataclass
 
@@ -52,6 +64,8 @@ from control.admission import WorkerState
 # Hers is 8 (her lab's --max-num-seqs).
 MAX_NUM_SEQS = 256
 SCRAPE_INTERVAL_S = 1.0  # how often we read each worker's /metrics, as in hers
+TIE_MARGIN = 0.01        # scores closer than this count as a tie
+RNG = random.Random()    # tests swap this for a fixed choice
 SCRAPE_TIMEOUT_S = 2.0
 
 # vLLM metric name -> our field
@@ -81,6 +95,14 @@ def load(worker: Worker) -> float:
     return worker.requests() / MAX_NUM_SEQS + kv_usage
 
 
+def fresh(workers: list[Worker], now: float) -> list[Worker]:
+    """Workers whose numbers are recent enough to trust."""
+    return [
+        w for w in workers
+        if w.state is not None and now - w.state.measured_at <= admission.STALE_S
+    ]
+
+
 def pick(
     workers: list[Worker],
     *,
@@ -89,24 +111,25 @@ def pick(
     timeout_s: float = admission.DEFAULT_TIMEOUT_S,
     now: float,
 ) -> Worker | None:
-    """The least-loaded worker that passes admission's worker rules.
+    """The least-loaded worker that passes admission's worker rules; a random
+    one among those within TIE_MARGIN of the best.
 
-    If none passes, the least-loaded one anyway, so admission reports why.
-    None if no worker has fresh numbers. Ties go to the first worker listed.
+    If none passes, the least-loaded one anyway, so the caller can report why.
+    None if no worker has fresh numbers.
     """
-    fresh = [
-        w for w in workers
-        if w.state is not None and now - w.state.measured_at <= admission.STALE_S
-    ]
-    if not fresh:
+    ranked = sorted(fresh(workers, now), key=load)
+    if not ranked:
         return None
-    ranked = sorted(fresh, key=load)  # sorted() keeps list order on ties
-    for worker in ranked:
+    passing = [
+        w for w in ranked
         if admission.check_worker(
-            worker.state, prompt_tokens, max_tokens, timeout_s=timeout_s, now=now
-        ).ok:
-            return worker
-    return ranked[0]
+            w.state, prompt_tokens, max_tokens, timeout_s=timeout_s, now=now
+        ).ok
+    ]
+    if not passing:
+        return ranked[0]
+    best = load(passing[0])
+    return RNG.choice([w for w in passing if load(w) - best <= TIE_MARGIN])
 
 
 def parse_metrics(text: str) -> dict[str, float]:

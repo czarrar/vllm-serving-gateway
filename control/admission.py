@@ -1,7 +1,10 @@
 """Admission: can we take this request right now?
 
-Runs after the guard. The router (control/routing.py) picks a worker first;
-admission then checks that worker. Rules, their order and the reason -> HTTP
+Two halves. admit() runs after the guard and checks the request itself:
+fits the model, tenant has budget, some worker has numbers. Then the
+request joins the priority queue (control/scheduler.py), which runs
+check_worker() on a worker before sending the request there: KV pressure,
+vLLM's queue, free KV, time to finish. Rules, their order and the reason -> HTTP
 status table follow the instructor's Class 6 gateway
 (class6/gateway/signals.py: should_shed(), estimate_total(), SHED_HTTP;
 class6/gateway/admission.py: Gateway.handle()). Changes from hers:
@@ -18,12 +21,15 @@ class6/gateway/admission.py: Gateway.handle()). Changes from hers:
   the same as stale numbers
 - new first rule: too_long_for_model, prompt + max_tokens over the model's
   context window, which vLLM would reject anyway
-- a tenant is charged only when its request is admitted (hers charges even
-  if a later rule sheds it), and budgets live in memory, not in her store
+- a tenant is charged when its request joins the line (hers charges even
+  if a later rule sheds it) and refunded if it never reaches a worker;
+  budgets live in memory, not in her store
 - the error `type` is our reason code, like the guard's; hers is an OpenAI
   error class (rate_limit_error, server_is_overloaded), so her third
   SHED_HTTP column is dropped, and so is `estimate_s` in the error body
-- no queue gate yet; that arrives with the priority queue
+- a worker that fails a rule makes the request wait in line, not fail; the
+  line drops it later (queue_timeout, no_signal, deadline_unmeetable) if no
+  worker frees up
 """
 
 from __future__ import annotations
@@ -54,6 +60,8 @@ SHED_HTTP: dict[str, tuple[int, int | None]] = {
     "kv_pressure": (503, 5),
     "queue_depth": (503, 5),
     "no_headroom": (503, 5),
+    "queue_timeout": (503, 2),
+    "queue_full": (503, 2),
 }
 
 MESSAGES = {
@@ -64,6 +72,8 @@ MESSAGES = {
     "kv_pressure": "worker KV cache is nearly full",
     "queue_depth": "too many requests are already waiting",
     "no_headroom": "not enough free KV cache for this request",
+    "queue_timeout": "waited in line until it could no longer finish before its deadline",
+    "queue_full": "the gateway's line is full",
 }
 
 
@@ -108,6 +118,10 @@ class TenantBudget:
     def spend(self, tenant: str, cost: int, now: float) -> None:
         self._buckets[tenant] = (self.left(tenant, now) - cost, now)
 
+    def refund(self, tenant: str, cost: int, now: float) -> None:
+        """Give back tokens for a request that never reached a worker."""
+        self.spend(tenant, -cost, now)
+
 
 def estimate_seconds(state: WorkerState, prompt_tokens: int, max_tokens: int) -> float:
     """Rough time to finish: wait in line, read the prompt, then write every output token."""
@@ -126,44 +140,45 @@ def check_worker(
     """The rules about one worker's load. The router also uses this to skip
     a worker that can't take the request."""
     if state is None or now - state.measured_at > STALE_S:
-        return _shed("no_signal")
+        return shed("no_signal")
     if state.kv_usage > KV_PRESSURE:
-        return _shed("kv_pressure")
+        return shed("kv_pressure")
     if state.waiting > WAITING_CEILING:
-        return _shed("queue_depth")
+        return shed("queue_depth")
     if state.free_tokens() < prompt_tokens + max_tokens:
-        return _shed("no_headroom")
+        return shed("no_headroom")
     estimate = estimate_seconds(state, prompt_tokens, max_tokens)
     if estimate > timeout_s:
-        return _shed("deadline_unmeetable", estimate)
+        return shed("deadline_unmeetable", estimate)
     return Decision(True, estimate_s=estimate)
 
 
 def admit(
-    state: WorkerState | None,
     budget: TenantBudget,
     *,
     tenant: str,
     prompt_tokens: int,
     max_tokens: int,
-    timeout_s: float = DEFAULT_TIMEOUT_S,
+    have_signal: bool,
     now: float | None = None,
 ) -> Decision:
-    """Check each rule in order; the first one that fails decides the rejection.
-    `state` is the picked worker's numbers, or None if no worker has any."""
+    """The rules about the request itself, checked in order before it joins the
+    line; the first that fails decides. `have_signal` is whether any worker
+    has fresh numbers. The worker rules (check_worker()) run when the queue
+    tries to send it (control/scheduler.py)."""
     now = time.time() if now is None else now
     need = prompt_tokens + max_tokens  # KV tokens the request holds at its longest
 
     if need > MAX_MODEL_LEN:
-        return _shed("too_long_for_model")
+        return shed("too_long_for_model")
     if budget.left(tenant, now) < need:
-        return _shed("tenant_tokens")
-    decision = check_worker(state, prompt_tokens, max_tokens, timeout_s=timeout_s, now=now)
-    if decision.ok:
-        budget.spend(tenant, need, now)
-    return decision
+        return shed("tenant_tokens")
+    if not have_signal:  # fail now rather than wait in line for a worker we can't see
+        return shed("no_signal")
+    budget.spend(tenant, need, now)
+    return Decision(True)
 
 
-def _shed(reason: str, estimate: float | None = None) -> Decision:
+def shed(reason: str, estimate: float | None = None) -> Decision:
     status, retry = SHED_HTTP[reason]
     return Decision(False, reason, status, retry, estimate)
