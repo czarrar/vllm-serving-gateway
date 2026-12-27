@@ -28,6 +28,8 @@ vLLM writes one line (series) per engine. A worker normally runs one engine, so 
 | `vllm:num_requests_running` | `running` | added up |
 | `vllm:kv_cache_usage_perc` | `kv_usage` (0 to 1) | highest kept |
 
+The same read keeps vLLM's time-to-first-token histogram (`vllm:time_to_first_token_seconds`: its bucket counts and sum, added up over series) for the ramp ([08 Ramp](08-ramp.md)). Routing doesn't use them, and a worker without the histogram still gets numbers.
+
 A worker has no numbers, and gets no traffic, when:
 
 - its `/metrics` read fails, returns an error status, or is missing one of the three gauges (for example, vLLM is still starting);

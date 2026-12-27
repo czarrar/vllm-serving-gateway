@@ -31,8 +31,12 @@ still takes about the first 6 requests of a burst (until the gap is inside
 TIE_MARGIN; after that the picks are random between the two). Admission has the same
 gap: its headroom and queue rules also use the last reading.
 
+Each reading also keeps the bucket counts of vLLM's time-to-first-token
+histogram and its sum (Worker.ttft) for control/ramp.py; routing doesn't use them.
+
 Changes from hers:
-- reads only the three gauges routing and admission use
+- reads only the three gauges routing and admission use (plus the histogram
+  above, for the ramp)
 - adds up waiting and running over all series and keeps the highest KV usage
   (vLLM writes one series per engine); hers keeps the first series
 - no gpu_cache_usage_perc fallback or percent rescaling: vLLM 0.13, the
@@ -51,6 +55,7 @@ import asyncio
 import logging
 import math
 import random
+import re
 import time
 from dataclasses import dataclass
 
@@ -74,7 +79,20 @@ GAUGES = {
     "vllm:num_requests_running": "running",
     "vllm:kv_cache_usage_perc": "kv_usage",
 }
+TTFT = "vllm:time_to_first_token_seconds"  # histogram, for control/ramp.py
+LE = re.compile(r'[{,]le="([^"]+)"')
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Histogram:
+    """A Prometheus histogram, added up over series (vLLM writes one per engine)."""
+    buckets: dict[float, float]  # cumulative count per upper bound in seconds, +Inf included
+    sum: float | None = None     # total seconds; None if _sum isn't exported
+
+    @property
+    def count(self) -> float:
+        return self.buckets[math.inf]
 
 
 @dataclass
@@ -84,6 +102,9 @@ class Worker:
     state: WorkerState | None = None  # last /metrics reading; None = no numbers
     in_flight: int = 0                # requests sent here, answer not back yet
     warm: bool = True                 # set by control/warmup.py; False = no user traffic
+    slots: int | None = None          # set by control/ramp.py; None = the line's full limit
+    peak_in_flight: int = 0           # most in_flight since the ramp last looked
+    ttft: Histogram | None = None     # vLLM's time to first token at the last reading
 
     def requests(self) -> int:
         reported = 0 if self.state is None else self.state.waiting + self.state.running
@@ -164,22 +185,50 @@ def parse_metrics(text: str) -> dict[str, float]:
     return out
 
 
+def parse_histogram(text: str, name: str = TTFT) -> Histogram | None:
+    """A histogram's bucket counts and sum, added up over series. None if it
+    isn't there (no +Inf bucket)."""
+    buckets: dict[float, float] = {}
+    total: float | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith(name + "_bucket{"):
+            le = LE.search(line)
+            try:
+                bound = float(le.group(1))  # "+Inf" parses as infinity
+                count = float(line[line.rindex("}") + 1:].split()[0])
+            except (AttributeError, IndexError, ValueError):
+                continue
+            if not math.isnan(bound) and math.isfinite(count):
+                buckets[bound] = buckets.get(bound, 0.0) + count
+        elif line.startswith(name + "_sum"):
+            rest = line[line.rindex("}") + 1:] if "}" in line else line[len(name) + 4:]
+            try:
+                value = float(rest.split()[0])
+            except (IndexError, ValueError):
+                continue
+            if math.isfinite(value):
+                total = (total or 0.0) + value
+    return Histogram(buckets, total) if math.inf in buckets else None
+
+
 async def scrape(client: httpx.AsyncClient, worker: Worker, kv_capacity_tokens: int) -> None:
     """Read one worker's /metrics into worker.state; None if the read fails.
     Never raises (except on cancel), so one bad read can't stop poll()."""
     try:
         await _read(client, worker, kv_capacity_tokens)
     except httpx.HTTPError:
-        worker.state = None
+        worker.state = worker.ttft = None
     except Exception:
         log.exception("reading %s /metrics failed", worker.name)
-        worker.state = None
+        worker.state = worker.ttft = None
 
 
 async def _read(client: httpx.AsyncClient, worker: Worker, kv_capacity_tokens: int) -> None:
     resp = await client.get(f"{worker.url}/metrics", timeout=SCRAPE_TIMEOUT_S)
     resp.raise_for_status()
     found = parse_metrics(resp.text)
+    worker.ttft = parse_histogram(resp.text)
     if not set(GAUGES.values()) <= found.keys():  # still starting, or not vLLM
         worker.state = None
         return

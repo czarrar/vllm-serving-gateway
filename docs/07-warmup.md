@@ -77,7 +77,7 @@ Startup fails on a bad value, before the tokenizer loads.
 - **The first-chunk timing relies on vLLM sending nothing before the first token.** Confirmed in vLLM's current source (the first chunk goes out with the engine's first output); to check on the version we run. The time also includes opening the connection, which makes round 1 look a little slower. That can only delay "warm", never hurry it.
 - **The short requests repeat every round,** so from round 2 the prefix cache serves their prompts. That can only make settling take a round longer.
 - **The practice set isn't the app's traffic yet.** The system prompt is a placeholder, and real RAG prompts are longer and more varied.
-- **No ramp yet.** A worker that just turned warm can take its full 16 requests at once. Ramping it up while its time to first token holds is the next piece (her Part 5: "slam it at 100%, or ramp while p99 holds?").
+- **Warm is not the same as ready for full load.** A worker that just turned warm has run only a few requests at a time; the ramp gives it 4 slots, then more while its time to first token holds ([08 Ramp](08-ramp.md)).
 - **A gateway restart warms both workers again,** even if they were warm. It costs a few seconds.
 - **`/stats` keeps only the last attempt,** and the counts reset when the gateway restarts.
 

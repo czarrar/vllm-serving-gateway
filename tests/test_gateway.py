@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from cluster import mock_worker
-from control import admission, gateway, overflow, routing, scheduler, warmup
+from control import admission, gateway, overflow, ramp, routing, scheduler, warmup
 
 GOOD = {"model": "texttinyllama", "messages": [{"role": "user", "content": "What is prefill?"}]}
 FRESH = object()  # stands for "fresh numbers, idle worker" in call_gateway()
@@ -33,7 +33,8 @@ def call_gateway(
     with the given numbers, and a stand-in token counter (4 characters per
     token) so tests need no tokenizer. Tenant "chat" is interactive. Overflow
     is off unless `fallback` is given; warmup is off (every worker warm)
-    unless `warm` settings are given. Return a client for the gateway."""
+    unless `warm` settings are given; the ramp is off (full slots). Return a
+    client for the gateway."""
     state = gateway.app.state
     state.client = httpx.AsyncClient(transport=worker_transport)
     state.count_tokens = lambda messages: sum(len(m["content"]) for m in messages) // 4
@@ -45,6 +46,7 @@ def call_gateway(
     state.interactive = frozenset({"chat"})
     state.scheduler = scheduler.Scheduler(state.workers, state.budget, max_in_flight=max_in_flight)
     state.warmup = warmup.Warmup(warm or warmup.Settings(enabled=False), state.workers)
+    state.ramp = ramp.Ramp(ramp.Settings(enabled=False), state.workers, full=max_in_flight)
     state.overflow = fallback or overflow.Overflow(  # off; a mock client, so nothing to close
         overflow.Settings(), httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(500))))
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway.app), base_url="http://gw")

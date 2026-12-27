@@ -11,8 +11,9 @@ These pages explain what each part of the gateway does and why it was built that
 | [05 Priority queue](05-priority-queue.md) | Holding requests until a worker can take them, most urgent first |
 | [06 Overflow](06-overflow.md) | Sending requests we'd refuse for load to a fallback model, within spend caps |
 | [07 Warmup](07-warmup.md) | Declaring a worker warm only once its time to first token has settled, and noticing a restart |
+| [08 Ramp](08-ramp.md) | Giving a worker that has just come back 4 slots, then 8, then 16, while its time to first token holds |
 
-Not built yet: ramping a worker back up, Prometheus and Grafana, and the second vLLM worker on EC2. Each gets a page when it lands.
+Not built yet: Prometheus and Grafana, and the second vLLM worker on EC2. Each gets a page when it lands.
 
 ## The request path
 
@@ -29,7 +30,7 @@ flowchart TD
     A -- ok --> Q["Priority line<br/>earliest deadline first"]
     Q -- dropped --> R4["429 deadline_unmeetable"]
     Q -- "503 queue_full, queue_timeout, no_signal, warming_up;<br/>interactive after 2 s: queue_wait" --> O
-    Q --> P{"Pick a warm worker with a free slot<br/>that passes the worker rules"}
+    Q --> P{"Pick a warm worker with a free slot<br/>(fewer slots while it ramps)<br/>that passes the worker rules"}
     P -- none yet --> Q
     P -- found --> F["Forward to worker-0 or worker-1"]
     F -- worker fails --> R3["502 worker_error<br/>504 worker_timeout"]
@@ -40,6 +41,7 @@ flowchart TD
     M["Background: read each worker's /metrics every second"] -.-> P
     W["Background: warm up cold workers<br/>with practice requests"] -.-> P
     W -.-> A
+    RA["Background: ramp a returning worker<br/>4, 8, 16 slots while its<br/>time to first token holds"] -.-> P
 ```
 
 Every rejection has the same body, `{"error": {"type": <reason>, "message": ...}}`, 429 and 503 answers carry a `Retry-After` header (except `deadline_unmeetable`), and every answer carries `X-Via: local` or `overflow`.

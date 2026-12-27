@@ -2,7 +2,7 @@
 
 A gateway in front of two vLLM workers serving TinyLlama 1.1B. It refuses bad requests, holds the rest in a priority line until a worker can take them, and sends each to the less-loaded worker. When it is too busy, it can send a request to a fallback model instead. This page is the summary; [`docs/`](docs/README.md) has a page per component with every rule, decision and known gap.
 
-**Status (Dec 27, 2026):** guard, admission, routing, the priority queue, overflow and warmup are built and tested (165 tests) against fake workers and a fake fallback on a Mac. Not built yet: ramping a worker back up, monitoring, the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM or a real fallback through this gateway yet.
+**Status (Dec 27, 2026):** guard, admission, routing, the priority queue, overflow, warmup and the ramp are built and tested (197 tests) against fake workers and a fake fallback on a Mac. Not built yet: monitoring, the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM or a real fallback through this gateway yet.
 
 ## Request path
 
@@ -40,6 +40,10 @@ Details: [01 Request path](docs/01-request-path.md).
 | Warmup | A worker gets traffic only once its time to first token on practice requests has settled (within 20% of the round before, 2 to 5 rounds) | "Ready" from vLLM means the weights are loaded, not that the first requests are fast | [07](docs/07-warmup.md) |
 | Warmup | A warm worker is cold again after 10 s without fresh numbers, and warmed again when it returns | That is how a restart shows up, on any vLLM version; one missed reading doesn't count | [07](docs/07-warmup.md) |
 | Warmup | No warm worker: `503 warming_up`, which may overflow | Dashboards can tell a cold start from a dead worker | [07](docs/07-warmup.md) |
+| Ramp | A worker that comes back gets 4 slots, doubled each 10 s step while its time to first token stays within 1.5x (or 50 ms) of its numbers at 4, halved if worse | A just-warm worker has run only a few small requests at a time; slamming it with 16 makes the most urgent requests in line pay for anything still slow | [08](docs/08-ramp.md) |
+| Ramp | Read p95 and the mean from vLLM's time-to-first-token histogram; "worse" only when both fail; decide only on steps where every slot was in use | The gateway doesn't stream, so vLLM is where first tokens are seen. p95 from coarse buckets can jump at a bucket edge; the mean is exact. A limit nobody reached shows nothing | [08](docs/08-ramp.md) |
+| Ramp | After 8 decisions without reaching 16, stop at the most slots whose latest decision held, flagged `capped` | Going full right after a "worse" step would be the slam the ramp prevents; the flag is for an alert | [08](docs/08-ramp.md) |
+| Ramp | Cut to 4 slots while a worker is away (over 5 s), not when it returns | The line sends to a worker the moment warmup marks it warm, before the ramp looks | [08](docs/08-ramp.md) |
 
 ## The instructor's questions, so far
 
@@ -52,6 +56,7 @@ From the final project instructions, Part 8. Answers cover what exists today.
 | Where do you prioritize interactive traffic? | In the queue (`control/scheduler.py`): interactive tenants get a 10 s deadline and batch 30 s, the line is earliest deadline first, and when the line is full an interactive request pushes out the newest batch one. Per-tenant budgets also stop one tenant using every worker. |
 | What limited concurrency on this GPU? | Not measured yet. |
 | Which limiter do you expect to hit first? (Part 1) | To decide before the load test. |
+| After a worker returns: slam it at 100% or ramp while p99 holds? (Part 5) | Ramp (`control/ramp.py`): 4 slots, then 8, then 16, each step about 10 s, doubling while its time to first token holds (p95 or mean within 1.5x, or 50 ms, of its numbers at 4) and halving when it doesn't. p95, because a 10 s step has too few first tokens for p99 to be more than the single slowest one. Run only on fake workers so far ([08](docs/08-ramp.md#a-live-run)). |
 | Is the replica actually warm? (Part 6) | We don't hop KV (each request runs on one worker), so this is about a worker that starts or restarts. It is warm only once `control/warmup.py` says so: its time to first token on practice requests (short, long, the system prompt, four at once) has settled. Until then it gets no traffic. The GPU numbers, cold versus warm, are still to measure ([07](docs/07-warmup.md#the-proof-on-the-gpu)). |
 | Where are the app's tokens shared vs unique? | Not measured yet; needs the RAG app. Decides whether prefix-aware routing is worth it. |
 | Where do you hop? | Nowhere yet. |
@@ -63,9 +68,10 @@ From the final project instructions, Part 8. Answers cover what exists today.
 - `KV_CAPACITY_TOKENS` and the three speeds in the time estimate are placeholders until measured on the GPU.
 - Load numbers can be a second old, so a burst can pass admission on one worker; the queue's 16-per-worker cap bounds it. See [04 Routing, Known gaps](docs/04-routing.md#known-gaps).
 - The queue's time-left drop trusts the placeholder time estimate, and its slot cap (16) is untuned. See [05 Priority queue, Known gaps](docs/05-priority-queue.md#known-gaps).
-- Warmup has only run against fake workers; how much warming real vLLM needs after it reports ready is unmeasured. A worker that just turned warm gets its full 16 slots at once until the ramp is built. See [07 Warmup, Known gaps](docs/07-warmup.md#known-gaps).
+- Warmup has only run against fake workers; how much warming real vLLM needs after it reports ready is unmeasured. See [07 Warmup, Known gaps](docs/07-warmup.md#known-gaps).
+- The ramp's 1.5x and 50 ms are guesses until we see real vLLM at 4, 8 and 16 requests, and vLLM's wide buckets above 100 ms blur p95. Once a worker is at full slots, only a restart is watched for, not its speed. See [08 Ramp, Known gaps](docs/08-ramp.md#known-gaps).
 - Overflow has only run against a fake fallback; Amazon Bedrock (gpt-oss-20b) is the planned real one. Its caps are for the whole gateway, so one tenant can use them all. See [06 Overflow, Known gaps](docs/06-overflow.md#known-gaps).
 
 ## Credit
 
-Adapted from the instructor's [jigglypuff-code](https://github.com/goabiaryan/jigglypuff-code): Class 5 at `2576ad3` and Class 6 at `1b1284a`. Each docs page names the function each piece came from and what changed.
+Adapted from the instructor's [jigglypuff-code](https://github.com/goabiaryan/jigglypuff-code): Class 5 at `2576ad3`, and Classes 6 and 7 at `1b1284a`. Each docs page names the function each piece came from and what changed.

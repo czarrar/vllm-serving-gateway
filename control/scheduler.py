@@ -10,8 +10,9 @@ arrival order.
 
 Why the gateway holds the line instead of vLLM: vLLM serves its own waiting
 requests first come, first served, so anything we forward loses its place
-in our order. Each worker gets at most MAX_IN_FLIGHT requests at a time, so
-the waiting happens here, where the order is ours.
+in our order. Each worker gets at most MAX_IN_FLIGHT requests at a time
+(fewer while control/ramp.py ramps it up after it returns), so the waiting
+happens here, where the order is ours.
 
 Three guards on plain EDF:
 - Can it still make it? Under overload, EDF always serves the request
@@ -216,6 +217,7 @@ class Scheduler:
             held = any(t.skips >= MAX_SKIPS for t in blocked)
             self.waiting.remove(ticket)
             worker.in_flight += 1
+            worker.peak_in_flight = max(worker.peak_in_flight, worker.in_flight)
             ticket.sent_at = now
             ticket.result.set_result(worker)
 
@@ -229,9 +231,13 @@ class Scheduler:
                 log.exception("priority line check failed")
             await asyncio.sleep(TICK_S)
 
+    def slots(self, worker: routing.Worker) -> int:
+        """Requests this worker may have at once: max_in_flight, or fewer while it ramps."""
+        return self.max_in_flight if worker.slots is None else min(worker.slots, self.max_in_flight)
+
     def _worker_for(self, ticket: Ticket, now: float) -> routing.Worker | None:
         """A worker with a free slot that passes admission's worker rules, or None."""
-        open_slots = [w for w in self.workers if w.in_flight < self.max_in_flight]
+        open_slots = [w for w in self.workers if w.in_flight < self.slots(w)]
         time_left = ticket.deadline - now
         worker = routing.pick(
             open_slots, prompt_tokens=ticket.prompt_tokens, max_tokens=ticket.max_tokens,

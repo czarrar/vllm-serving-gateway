@@ -6,8 +6,10 @@ admission.check_worker() choose the worker) -> forward() -> worker.
 A refusal for load (a 503, or 502 worker_unreachable) goes to the fallback
 model instead when overflow is on and under its caps (control/overflow.py).
 Background tasks read every worker's /metrics once a second (routing.poll()),
-re-check the line every 50 ms (Scheduler.run()), and warm up cold workers
-before they get traffic (control/warmup.py, Warmup.run()).
+re-check the line every 50 ms (Scheduler.run()), warm up cold workers
+before they get traffic (control/warmup.py, Warmup.run()), and ramp a
+worker that has just come back from a few slots to the full limit
+(control/ramp.py, Ramp.run()).
 
 The forwarding pattern (one shared httpx client, send, return the worker's
 body and status) is adapted from the instructor's Class 5 gateway:
@@ -25,7 +27,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from control import admission, guard, overflow, routing, scheduler, tokens, warmup
+from control import admission, guard, overflow, ramp, routing, scheduler, tokens, warmup
 
 WORKER_URLS = os.environ.get("WORKER_URLS", "http://127.0.0.1:8000,http://127.0.0.1:8001")
 # Tokens each worker's KV cache holds. Placeholder until we read the number
@@ -54,6 +56,7 @@ def make_workers(urls: str = WORKER_URLS) -> list[routing.Worker]:
 async def lifespan(app: FastAPI):
     settings = overflow.Settings.from_env()  # first, so a bad setting fails before any download
     warm_settings = warmup.Settings.from_env()
+    ramp_settings = ramp.Settings.from_env()
     # One HTTP client for the whole server, so connections to workers are reused.
     app.state.client = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=30.0))
     app.state.count_tokens = tokens.load_counter()  # loads the tokenizer once
@@ -69,10 +72,12 @@ async def lifespan(app: FastAPI):
     scraper = httpx.AsyncClient()
     # Its own client too: practice requests shouldn't take user connections.
     app.state.warmup = warmup.Warmup(warm_settings, app.state.workers, httpx.AsyncClient())
+    app.state.ramp = ramp.Ramp(ramp_settings, app.state.workers, full=MAX_IN_FLIGHT)
     tasks = [
         asyncio.create_task(routing.poll(scraper, app.state.workers, KV_CAPACITY_TOKENS)),
         asyncio.create_task(app.state.scheduler.run()),
         asyncio.create_task(app.state.warmup.run()),
+        asyncio.create_task(app.state.ramp.run()),
     ]
     try:
         yield
@@ -101,7 +106,8 @@ async def chat_completions(request: Request) -> Response:
 
 @app.get("/stats")
 async def stats(request: Request) -> dict:
-    return {"overflow": request.app.state.overflow.stats(), "warmup": request.app.state.warmup.stats()}
+    state = request.app.state
+    return {"overflow": state.overflow.stats(), "warmup": state.warmup.stats(), "ramp": state.ramp.stats()}
 
 
 async def serve(request: Request) -> Response:

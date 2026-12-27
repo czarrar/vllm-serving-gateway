@@ -14,10 +14,11 @@ What happens to one `POST /v1/chat/completions`, in order. All of it is in `cont
 
 Two things run outside the request:
 
-- **At startup** (`lifespan()`): read the `OVERFLOW_*` and `WARMUP_*` settings first, then create the shared HTTP client (600 s read timeout, 30 s connect), load the tokenizer once, create the tenant budgets, build the worker list from `WORKER_URLS`, create the priority line and the overflow client, and start the `/metrics` poller (with its own HTTP client), the line's re-check and warmup (with its own HTTP client). Startup fails if `WORKER_URLS` is empty, or if an `OVERFLOW_*` or `WARMUP_*` setting is invalid (for example `OVERFLOW_BASE_URL` without `OVERFLOW_MODEL`; see [06 Overflow](06-overflow.md#spend-limits)).
+- **At startup** (`lifespan()`): read the `OVERFLOW_*`, `WARMUP_*` and `RAMP_*` settings first, then create the shared HTTP client (600 s read timeout, 30 s connect), load the tokenizer once, create the tenant budgets, build the worker list from `WORKER_URLS`, create the priority line and the overflow client, and start the `/metrics` poller (with its own HTTP client), the line's re-check, warmup (with its own HTTP client) and the ramp. Startup fails if `WORKER_URLS` is empty, or if an `OVERFLOW_*`, `WARMUP_*` or `RAMP_*` setting is invalid (for example `OVERFLOW_BASE_URL` without `OVERFLOW_MODEL`; see [06 Overflow](06-overflow.md#spend-limits)).
 - **About every second** (`routing.poll()`): read each worker's `/metrics` into its `WorkerState`.
 - **Every 50 ms** (`Scheduler.run()`): check the line again, so deadlines and new readings take effect when no request arrives or finishes.
 - **Every 0.5 s** (`Warmup.run()`): start warming any cold worker that has fresh numbers, and mark a warm worker cold after 10 s without them ([07 Warmup](07-warmup.md)).
+- **Every second** (`Ramp.run()`): cut a worker that has been away over 5 s back to 4 slots, and once it is ready, double them each step while its time to first token holds ([08 Ramp](08-ramp.md)).
 
 ## Why this order
 

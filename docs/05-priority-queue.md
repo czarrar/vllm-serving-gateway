@@ -9,7 +9,7 @@ Adapted in part from the instructor's Class 6 `gateway/admission.py` (`_queue_ga
 1. **Class.** The tenant (`X-Tenant` header) decides the class. Tenants listed in `INTERACTIVE_TENANTS` (default `chat`) are interactive; everyone else, including requests without the header, is batch.
 2. **Deadline.** Arrival time + the class's budget: **10 s** for interactive, **30 s** for batch. The budget is time to a finished answer.
 3. **Order.** Earliest deadline first (EDF). Equal deadlines go in arrival order.
-4. **Slots.** Each worker takes at most `MAX_IN_FLIGHT` (16) requests from us at a time. When one is answered, its slot frees and the line is checked again.
+4. **Slots.** Each worker takes at most `MAX_IN_FLIGHT` (16) requests from us at a time; a worker that has just come back gets 4, then 8, while the ramp runs ([08 Ramp](08-ramp.md)). When one is answered, its slot frees and the line is checked again.
 5. **Sending.** For each waiting request, most urgent first, the queue asks routing for a worker with a free slot (`routing.pick()`) and checks it with admission's worker rules (`check_worker()`: KV pressure, vLLM's own queue, free KV, time to finish). If it passes, the request goes there.
 6. **When the line is checked.** When a request arrives, when one finishes, and every 50 ms (`Scheduler.run()`), so deadlines and new `/metrics` readings take effect even when nothing else happens.
 
