@@ -1,0 +1,23 @@
+# On Linux (the EC2 box), add this file:
+#   docker compose -f docker-compose.yml -f docker-compose.linux.yml up -d
+# The gateway and vLLM listen on 127.0.0.1 only. On Linux, host.docker.internal
+# is the Docker bridge, which can't reach 127.0.0.1, so both containers use the
+# host's network instead, and each listens on 127.0.0.1 itself.
+services:
+  prometheus:
+    network_mode: host
+    ports: !reset []
+    extra_hosts: !override
+      - "host.docker.internal:127.0.0.1"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --web.listen-address=127.0.0.1:9090
+
+  grafana:
+    network_mode: host
+    ports: !reset []
+    extra_hosts:
+      - "prometheus:127.0.0.1"
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1

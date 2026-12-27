@@ -1,0 +1,35 @@
+# Prometheus and Grafana for the gateway and its workers.
+#   cd monitoring && docker compose up -d
+# Grafana: http://127.0.0.1:3000 (admin / admin), folder "Gateway".
+# Prometheus: http://127.0.0.1:9090. Both listen on 127.0.0.1 only.
+# Prometheus reaches the gateway (8766) and workers (8000, 8001) on this
+# machine through host.docker.internal. That works on Docker Desktop (Mac);
+# on Linux add docker-compose.linux.yml (see that file).
+# Layout from the instructor's Class 5 monitoring/docker-compose.yml.
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus

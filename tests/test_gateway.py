@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from cluster import mock_worker
-from control import admission, gateway, overflow, ramp, routing, scheduler, warmup
+from control import admission, gateway, metrics, overflow, ramp, routing, scheduler, warmup
 
 GOOD = {"model": "texttinyllama", "messages": [{"role": "user", "content": "What is prefill?"}]}
 FRESH = object()  # stands for "fresh numbers, idle worker" in call_gateway()
@@ -49,6 +49,7 @@ def call_gateway(
     state.ramp = ramp.Ramp(ramp.Settings(enabled=False), state.workers, full=max_in_flight)
     state.overflow = fallback or overflow.Overflow(  # off; a mock client, so nothing to close
         overflow.Settings(), httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(500))))
+    state.metrics = metrics.Metrics(state)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway.app), base_url="http://gw")
 
 

@@ -10,6 +10,8 @@ re-check the line every 50 ms (Scheduler.run()), warm up cold workers
 before they get traffic (control/warmup.py, Warmup.run()), and ramp a
 worker that has just come back from a few slots to the full limit
 (control/ramp.py, Ramp.run()).
+GET /metrics is our Prometheus scrape (control/metrics.py): every answer
+counted by stage, reason and worker, plus the line and each worker's state.
 
 The forwarding pattern (one shared httpx client, send, return the worker's
 body and status) is adapted from the instructor's Class 5 gateway:
@@ -27,7 +29,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from control import admission, guard, overflow, ramp, routing, scheduler, tokens, warmup
+from control import admission, guard, metrics, overflow, ramp, routing, scheduler, tokens, warmup
 
 WORKER_URLS = os.environ.get("WORKER_URLS", "http://127.0.0.1:8000,http://127.0.0.1:8001")
 # Tokens each worker's KV cache holds. Placeholder until we read the number
@@ -39,6 +41,7 @@ MAX_IN_FLIGHT = int(os.environ.get("MAX_IN_FLIGHT", str(scheduler.MAX_IN_FLIGHT)
 TENANT_HEADER = "x-tenant"  # who is asking, for per-tenant budgets and class
 WORKER_HEADER = "X-Worker"  # added to every answer: which worker handled it
 QUEUE_HEADER = "X-Queue-Ms"  # time in line, on every answer for a request that joined the line (worker, drop or fallback)
+REASON_HEADER = "X-Reason"  # on every refusal we make: its reason code, as in the error body
 
 
 def interactive_set(names: str = INTERACTIVE_TENANTS) -> frozenset[str]:
@@ -73,6 +76,7 @@ async def lifespan(app: FastAPI):
     # Its own client too: practice requests shouldn't take user connections.
     app.state.warmup = warmup.Warmup(warm_settings, app.state.workers, httpx.AsyncClient())
     app.state.ramp = ramp.Ramp(ramp_settings, app.state.workers, full=MAX_IN_FLIGHT)
+    app.state.metrics = metrics.Metrics(app.state)
     tasks = [
         asyncio.create_task(routing.poll(scraper, app.state.workers, KV_CAPACITY_TOKENS)),
         asyncio.create_task(app.state.scheduler.run()),
@@ -99,9 +103,35 @@ app = FastAPI(title="Final project gateway", lifespan=lifespan)
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request) -> Response:
-    answer = await serve(request)
-    answer.headers.setdefault(overflow.VIA_HEADER, "local")
+    started = time.time()
+    state = request.app.state
+    # serve() moves stage forward and sets the worker; read back for the count.
+    request.state.stage, request.state.worker = "guard", None
+    priority = priority_of(state, request.headers.get(TENANT_HEADER, "default"))
+    try:
+        answer = await serve(request)
+    except Exception:  # FastAPI answers 500; count it before it does
+        state.metrics.answer(stage=request.state.stage, reason=metrics.CRASH, code=500, via="local",
+                             priority=priority, worker=request.state.worker, seconds=time.time() - started)
+        raise
+    via = answer.headers.setdefault(overflow.VIA_HEADER, "local")
+    # An overflow answer is counted under the refusal it replaced.
+    why = answer.headers.get(overflow.REASON_HEADER if via == "overflow" else REASON_HEADER)
+    state.metrics.answer(
+        stage=request.state.stage, reason=metrics.reason_of(answer.status_code, why),
+        code=answer.status_code, via=via, priority=priority,
+        worker=request.state.worker, seconds=time.time() - started,
+    )
     return answer
+
+
+@app.get("/metrics")
+async def prometheus_metrics(request: Request) -> Response:
+    return Response(request.app.state.metrics.render(), media_type=metrics.CONTENT_TYPE_LATEST)
+
+
+def priority_of(state, tenant: str) -> str:
+    return scheduler.INTERACTIVE if tenant in state.interactive else scheduler.BATCH
 
 
 @app.get("/stats")
@@ -127,6 +157,7 @@ async def serve(request: Request) -> Response:
     tenant = request.headers.get(TENANT_HEADER, "default")
     now = time.time()
 
+    request.state.stage = "admit"
     decision = admission.admit(
         state.budget,
         tenant=tenant,
@@ -139,9 +170,10 @@ async def serve(request: Request) -> Response:
     if not decision.ok:
         return await refuse_or_overflow(state, payload, decision)
 
+    request.state.stage = "queue"
     ticket = state.scheduler.submit(
         tenant=tenant,
-        priority=scheduler.INTERACTIVE if tenant in state.interactive else scheduler.BATCH,
+        priority=priority_of(state, tenant),
         prompt_tokens=prompt_tokens,
         max_tokens=payload["max_tokens"],
         now=now,
@@ -156,10 +188,14 @@ async def serve(request: Request) -> Response:
         may_leave=lambda: fallback.reserve("queue_wait") is None,
     )
     if outcome is None:  # the client left while waiting; nobody reads this
+        state.metrics.queued(ticket.priority, "gone", time.time() - ticket.arrived)
         return reject(499, "client_gone", "client disconnected while waiting in line")
     if isinstance(outcome, admission.Decision):
         waited_ms = int((time.time() - ticket.arrived) * 1000)
+        state.metrics.queued(ticket.priority, "dropped", waited_ms / 1000)
         return await refuse_or_overflow(state, payload, outcome, queue_ms=waited_ms)
+    state.metrics.queued(ticket.priority, "sent", ticket.queue_ms / 1000)
+    request.state.stage, request.state.worker = "worker", outcome.name
 
     try:
         answer, failure = await forward(state.client, outcome, payload)
@@ -233,6 +269,8 @@ def refuse(decision: admission.Decision) -> JSONResponse:
 
 
 def reject(status: int, reason: str, message: str, retry_after_s: int | None = None) -> JSONResponse:
-    """OpenAI-style error body; `type` carries our reason code."""
-    headers = {"Retry-After": str(retry_after_s)} if retry_after_s is not None else None
+    """OpenAI-style error body; `type` carries our reason code, as does X-Reason."""
+    headers = {REASON_HEADER: reason}
+    if retry_after_s is not None:
+        headers["Retry-After"] = str(retry_after_s)
     return JSONResponse({"error": {"type": reason, "message": message}}, status_code=status, headers=headers)

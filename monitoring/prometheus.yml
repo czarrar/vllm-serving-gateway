@@ -1,0 +1,24 @@
+# What Prometheus reads, every 5 s.
+# - gateway: our decisions (control/metrics.py)
+# - vllm: each worker's engine numbers. The `worker` label matches the
+#   gateway's names, so a panel can put a worker's slots next to its time to
+#   first token. The gateway names workers by WORKER_URLS order (worker-0 is
+#   the first URL): change these targets whenever WORKER_URLS changes.
+# 5 s, not the instructor's 15 s: a ramp step is 10 s, and a 1-minute rate
+# then has 12 points instead of 4.
+
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: gateway
+    static_configs:
+      - targets: ["host.docker.internal:8766"]
+
+  - job_name: vllm
+    static_configs:
+      - targets: ["host.docker.internal:8000"]
+        labels: {worker: worker-0}
+      - targets: ["host.docker.internal:8001"]
+        labels: {worker: worker-1}

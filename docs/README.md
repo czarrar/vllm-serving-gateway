@@ -12,8 +12,9 @@ These pages explain what each part of the gateway does and why it was built that
 | [06 Overflow](06-overflow.md) | Sending requests we'd refuse for load to a fallback model, within spend caps |
 | [07 Warmup](07-warmup.md) | Declaring a worker warm only once its time to first token has settled, and noticing a restart |
 | [08 Ramp](08-ramp.md) | Giving a worker that has just come back 4 slots, then 8, then 16, while its time to first token holds |
+| [09 Metrics and dashboards](09-metrics.md) | What the gateway's `/metrics` counts, what Prometheus reads, and the four Grafana dashboards |
 
-Not built yet: Prometheus and Grafana, and the second vLLM worker on EC2. Each gets a page when it lands.
+Not built yet: the RAG app that drives traffic, and the second vLLM worker on EC2. Each gets a page when it lands.
 
 ## The request path
 
@@ -44,7 +45,7 @@ flowchart TD
     RA["Background: ramp a returning worker<br/>4, 8, 16 slots while its<br/>time to first token holds"] -.-> P
 ```
 
-Every rejection has the same body, `{"error": {"type": <reason>, "message": ...}}`, 429 and 503 answers carry a `Retry-After` header (except `deadline_unmeetable`), and every answer carries `X-Via: local` or `overflow`.
+Every rejection has the same body, `{"error": {"type": <reason>, "message": ...}}`, 429 and 503 answers carry a `Retry-After` header (except `deadline_unmeetable`), every refusal we make carries its reason in `X-Reason`, and every answer carries `X-Via: local` or `overflow`. `GET /metrics` counts every answer by stage and reason ([09](09-metrics.md)).
 
 ## Where the code came from
 
