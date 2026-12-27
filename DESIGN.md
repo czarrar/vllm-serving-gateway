@@ -2,7 +2,7 @@
 
 A gateway in front of two vLLM workers serving TinyLlama 1.1B. It refuses bad requests, holds the rest in a priority line until a worker can take them, and sends each to the less-loaded worker. When it is too busy, it can send a request to a fallback model instead. This page is the summary; [`docs/`](docs/README.md) has a page per component with every rule, decision and known gap.
 
-**Status (Dec 26, 2026):** guard, admission, routing, the priority queue and overflow are built and tested (131 tests) against fake workers and a fake fallback on a Mac. Not built yet: warmup, monitoring, the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM or a real fallback through this gateway yet.
+**Status (Dec 27, 2026):** guard, admission, routing, the priority queue and overflow are built and tested (142 tests) against fake workers and a fake fallback on a Mac. Not built yet: warmup, monitoring, the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM or a real fallback through this gateway yet.
 
 ## Request path
 
@@ -19,7 +19,9 @@ Details: [01 Request path](docs/01-request-path.md).
 
 | Area | Decision | Why | Page |
 |---|---|---|---|
-| Guard | Length in characters (8,000), `max_tokens` capped at 512 | Free to check before any tokenizing; bounds each request's use of the KV cache (the GPU memory that holds every token of a running request) | [02](docs/02-guard.md) |
+| Guard | Length in characters (8,000), output limit (`max_tokens` or `max_completion_tokens`) capped at 512, one answer per request | Free to check before any tokenizing; bounds each request's use of the KV cache (the GPU memory that holds every token of a running request) | [02](docs/02-guard.md) |
+| Guard | When both `max_tokens` and `max_completion_tokens` are sent, `max_completion_tokens` wins; the worker gets only `max_tokens` | vLLM obeys `max_completion_tokens`, so capping only `max_tokens` let a client get past the cap, and admission counted the wrong KV | [02](docs/02-guard.md) |
+| Guard | Refuse `n` above 1 (`400 n_not_supported`) | Each extra answer holds its own KV, which admission doesn't count; the app needs one answer | [02](docs/02-guard.md) |
 | Admission | Check the worker the request will go to, not the fleet total | A request runs on one worker; a fleet total can hide a full worker | [03](docs/03-admission.md) |
 | Admission | Count tokens with TinyLlama's tokenizer and chat template | KV is used per token, including the template's role markers | [03](docs/03-admission.md) |
 | Admission | Per-tenant budget of 10,000 tokens a minute, charged only when admitted | One tenant can't take every worker; shed requests did no work | [03](docs/03-admission.md) |
@@ -43,7 +45,7 @@ From the final project instructions, Part 8. Answers cover what exists today.
 | Question | Answer today |
 |---|---|
 | What dies at guardrails vs admit vs place vs queue? | **Guardrails** (`control/guard.py`): malformed or oversized requests, 400. **Admit** (`control/admission.py`, `admit()`): too long for the model (400), tenant over budget (429), no worker numbers (503). **Place** (`control/routing.py`): never refuses; it skips a worker that fails a rule (KV over 90%, more than 8 waiting in vLLM, not enough free KV, can't finish in time) and, if none passes, the request keeps waiting. **Queue** (`control/scheduler.py`): line full (503 `queue_full`), no worker could finish it before its deadline (503 `queue_timeout`), or it could never fit its budget (429 `deadline_unmeetable`). **Overflow** (`control/overflow.py`): when it is on and under its caps, the gateway's 503s above and `502 worker_unreachable` go to the fallback model instead of failing. |
-| Where do you protect KV? | Three places: the guard caps `max_tokens` at 512; admission refuses prompt + `max_tokens` over 2,048; the line won't send to a worker over 90% full or without enough free KV for the request; routing prefers the worker with less KV in use. |
+| Where do you protect KV? | Four places: the guard caps the output limit at 512 and allows one answer per request; admission refuses prompt + `max_tokens` over 2,048; the line won't send to a worker over 90% full or without enough free KV for the request; routing prefers the worker with less KV in use. |
 | Where do you prioritize interactive traffic? | In the queue (`control/scheduler.py`): interactive tenants get a 10 s deadline and batch 30 s, the line is earliest deadline first, and when the line is full an interactive request pushes out the newest batch one. Per-tenant budgets also stop one tenant using every worker. |
 | What limited concurrency on this GPU? | Not measured yet. |
 | Which limiter do you expect to hit first? (Part 1) | To decide before the load test. |

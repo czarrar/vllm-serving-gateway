@@ -6,7 +6,10 @@ Changes from hers:
 - text only: no vision checks
 - one served model, read from SERVED_MODEL, instead of an allowlist
 - only `messages`: no `prompt` field, no `max_new_tokens` alias
-- new checks: `no_messages`, and `stream_not_supported` until the gateway streams
+- new checks: `no_messages`, `stream_not_supported` until the gateway streams,
+  and `n_not_supported` (one answer per request)
+- `max_completion_tokens` is read too: vLLM obeys it over `max_tokens`, so the
+  cap applies to whichever one vLLM would use
 - no tenant field yet; that arrives with admission
 """
 
@@ -47,16 +50,27 @@ def inspect(payload: dict) -> Guard:
     if body.get("stream") is True:
         return Guard(False, 400, "stream_not_supported", "set stream to false; streaming comes later")
 
-    tokens = body.get("max_tokens")
+    # n answers hold n times the KV that admission counts. One answer only.
+    n = body.get("n")
+    if n is not None and (type(n) is not int or n != 1):
+        return Guard(False, 400, "n_not_supported", "n must be 1: one answer per request")
+
+    # vLLM obeys max_completion_tokens over max_tokens, so check the one it would use.
+    # The cleaned request carries the result as max_tokens only.
+    completion = body.pop("max_completion_tokens", None)
+    name = "max_completion_tokens" if completion is not None else "max_tokens"
+    tokens = completion if completion is not None else body.get("max_tokens")
     if tokens is None:  # missing or null: use the cap as the default
         tokens = MAX_TOKENS
+    if isinstance(tokens, bool):  # int(True) is 1; refuse it, as for n
+        return Guard(False, 400, "bad_max_tokens", f"{name} must be an integer")
     try:
-        n = int(tokens)
-    except (TypeError, ValueError):
-        return Guard(False, 400, "bad_max_tokens", "max_tokens must be an integer")
-    if n <= 0:
-        return Guard(False, 400, "bad_max_tokens", "max_tokens must be > 0")
-    body["max_tokens"] = min(n, MAX_TOKENS)  # too high is capped, not rejected
+        limit = int(tokens)
+    except (TypeError, ValueError, OverflowError):  # OverflowError: JSON Infinity
+        return Guard(False, 400, "bad_max_tokens", f"{name} must be an integer")
+    if limit <= 0:
+        return Guard(False, 400, "bad_max_tokens", f"{name} must be > 0")
+    body["max_tokens"] = min(limit, MAX_TOKENS)  # too high is capped, not rejected
 
     text = message_text(messages)
     if len(text) > MAX_PROMPT_CHARS:

@@ -5,7 +5,7 @@ What happens to one `POST /v1/chat/completions`, in order. All of it is in `cont
 | Step | Code | What it does | Can reject with |
 |---|---|---|---|
 | 1 | `chat_completions()` | Parses the body | `400 bad_json` if it isn't a JSON object |
-| 2 | `guard.inspect()` | Checks the request's shape and size; fills in or caps `max_tokens` | `400`, six reasons ([02 Guard](02-guard.md)) |
+| 2 | `guard.inspect()` | Checks the request's shape and size; allows one answer; fills in or caps the output limit as `max_tokens` | `400`, seven reasons ([02 Guard](02-guard.md)) |
 | 3 | `count_tokens()` (from `tokens.load_counter()`) | Counts prompt tokens with the model's chat template, as vLLM does (not yet checked against the count vLLM reports) | nothing |
 | 4 | `admission.admit()` | The request's own rules: fits the model, tenant has budget, some worker has fresh numbers. Charges the tenant ([03 Admission](03-admission.md)) | `400 too_long_for_model`, `429 tenant_tokens`, `503 no_signal` |
 | 5 | `scheduler.submit()`, `wait()` | Joins the priority line and waits until a worker can take it. For each waiting request, most urgent first, `routing.pick()` chooses a worker with a free slot ([04 Routing](04-routing.md)) and `admission.check_worker()` checks its load ([05 Priority queue](05-priority-queue.md)) | `503 queue_full`, `queue_timeout`, `no_signal`; `429 deadline_unmeetable` |

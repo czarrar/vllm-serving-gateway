@@ -1,6 +1,7 @@
 """The gateway end to end, in-process: no ports, no GPU."""
 
 import asyncio
+import json
 import time
 
 import anyio
@@ -67,6 +68,43 @@ async def test_rejected_request_never_reaches_worker():
         r = await gw.post("/v1/chat/completions", json={**GOOD, "model": "gpt-5"})
     assert r.status_code == 400
     assert r.json()["error"]["type"] == "model_not_allowed"
+    assert calls == []
+
+
+@pytest.mark.anyio
+async def test_worker_gets_one_capped_output_limit():
+    bodies = []
+
+    def keep(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json={})
+
+    async with call_gateway(httpx.MockTransport(keep)) as gw:
+        both = await gw.post("/v1/chat/completions", json={**GOOD, "max_tokens": 10, "max_completion_tokens": 9_999})
+        alone = await gw.post("/v1/chat/completions", json={**GOOD, "max_completion_tokens": 30})
+    assert both.status_code == alone.status_code == 200
+    assert [b["max_tokens"] for b in bodies] == [512, 30]
+    assert all("max_completion_tokens" not in b for b in bodies)
+
+
+@pytest.mark.anyio
+async def test_infinite_max_tokens_is_a_400_not_a_crash():
+    calls = []
+    body = '{"model": "texttinyllama", "messages": [{"role": "user", "content": "hi"}], "max_tokens": Infinity}'
+    async with call_gateway(recorder(calls)) as gw:
+        r = await gw.post("/v1/chat/completions", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 400
+    assert r.json()["error"]["type"] == "bad_max_tokens"
+    assert calls == []
+
+
+@pytest.mark.anyio
+async def test_several_answers_never_reach_worker():
+    calls = []
+    async with call_gateway(recorder(calls)) as gw:
+        r = await gw.post("/v1/chat/completions", json={**GOOD, "n": 2})
+    assert r.status_code == 400
+    assert r.json()["error"]["type"] == "n_not_supported"
     assert calls == []
 
 

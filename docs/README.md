@@ -20,7 +20,7 @@ flowchart TD
     C["Client: POST /v1/chat/completions"] --> J{"JSON object?"}
     J -- no --> R0["400 bad_json"]
     J -- yes --> G{"Guard"}
-    G -- fails --> R1["400 model_not_allowed, no_messages,<br/>stream_not_supported, bad_max_tokens,<br/>prompt_too_long, empty_prompt"]
+    G -- fails --> R1["400 model_not_allowed, no_messages,<br/>stream_not_supported, n_not_supported,<br/>bad_max_tokens, prompt_too_long, empty_prompt"]
     G -- ok --> T["Count prompt tokens<br/>TinyLlama chat template"]
     T --> A{"Admission<br/>request rules"}
     A -- fails --> R2["400 too_long_for_model<br/>429 tenant_tokens"]

@@ -53,19 +53,32 @@ async def test_no_signal_goes_to_fallback_with_its_model_and_capped_tokens():
     calls = []
     async with call_gateway(recorder([]), states=STALE, fallback=fallback(calls=calls)) as gw:
         r = await gw.post("/v1/chat/completions",
-                          json={**GOOD, "temperature": 0.2, "n": 4, "max_completion_tokens": 900})
+                          json={**GOOD, "temperature": 0.2, "max_completion_tokens": 900})
     assert r.status_code == 200
     assert r.headers["X-Via"] == "overflow"
     assert r.headers["X-Overflow-Reason"] == "no_signal"
     assert "X-Worker" not in r.headers
     body = json.loads(calls[0].content)
     assert body["model"] == "qwen-fallback"
-    assert body["max_tokens"] == 64  # guard default 512, clamped
+    assert body["max_tokens"] == 64  # guard caps 900 to 512, overflow clamps to 64
     assert body["temperature"] == 0.2  # other fields pass through
-    assert body["n"] == 1 and "max_completion_tokens" not in body  # nothing gets past the cap
+    assert body["n"] == 1 and "max_completion_tokens" not in body
     assert calls[0].url == "http://fallback/v1/chat/completions"
     assert calls[0].headers["Authorization"] == "Bearer k"
     assert gateway.app.state.overflow.stats()["by_reason"] == {"no_signal": 1}
+
+
+@pytest.mark.anyio
+async def test_send_keeps_its_own_cap_even_without_the_guard():
+    # The guard already refuses n > 1 and removes max_completion_tokens; overflow
+    # does not rely on that.
+    calls = []
+    ov = fallback(calls=calls)
+    payload = dict(GOOD, max_tokens=512, n=4, max_completion_tokens=900, best_of=4)
+    assert (await ov.send(payload, "queue_full")).note == "ok"
+    body = json.loads(calls[0].content)
+    assert body["max_tokens"] == 64 and body["n"] == 1
+    assert "max_completion_tokens" not in body and "best_of" not in body
 
 
 @pytest.mark.anyio
