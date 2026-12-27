@@ -63,6 +63,7 @@ SHED_HTTP: dict[str, tuple[int, int | None]] = {
     "queue_timeout": (503, 2),
     "queue_full": (503, 2),
     "queue_wait": (503, 2),
+    "warming_up": (503, 5),
 }
 
 MESSAGES = {
@@ -76,6 +77,7 @@ MESSAGES = {
     "queue_timeout": "waited in line until it could no longer finish before its deadline",
     "queue_full": "the gateway's line is full",
     "queue_wait": "left the line for the fallback model, which could not answer",
+    "warming_up": "no worker is warm yet (control/warmup.py)",
 }
 
 
@@ -162,12 +164,14 @@ def admit(
     prompt_tokens: int,
     max_tokens: int,
     have_signal: bool,
+    have_warm: bool = True,
     now: float | None = None,
 ) -> Decision:
     """The rules about the request itself, checked in order before it joins the
     line; the first that fails decides. `have_signal` is whether any worker
-    has fresh numbers. The worker rules (check_worker()) run when the queue
-    tries to send it (control/scheduler.py)."""
+    has fresh numbers; `have_warm`, whether one of those is warm. The worker
+    rules (check_worker()) run when the queue tries to send it
+    (control/scheduler.py)."""
     now = time.time() if now is None else now
     need = prompt_tokens + max_tokens  # KV tokens the request holds at its longest
 
@@ -177,6 +181,8 @@ def admit(
         return shed("tenant_tokens")
     if not have_signal:  # fail now rather than wait in line for a worker we can't see
         return shed("no_signal")
+    if not have_warm:  # numbers, but every worker is still warming up
+        return shed("warming_up")
     budget.spend(tenant, need, now)
     return Decision(True)
 

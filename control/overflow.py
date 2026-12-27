@@ -6,7 +6,8 @@ instead (the instructor's example: Superlinked serving Qwen3.5 4B). The
 answer carries `X-Via: overflow`; every other answer is `X-Via: local`.
 
 Which refusals leave (LEAVE_REASONS):
-- 503 no_signal, queue_full, queue_timeout: we are busy, or can't see any worker
+- 503 no_signal, queue_full, queue_timeout, warming_up: we are busy, can't see
+  any worker, or no worker is warm yet
 - 503 queue_wait: an interactive request waited OVERFLOW_PATIENCE_S in line
   while overflow could take it (Scheduler.wait(), with reserve() as the check)
 - 502 worker_unreachable: we never connected, so nothing ran twice
@@ -56,7 +57,7 @@ import httpx
 from fastapi.responses import Response
 
 LEAVE_REASONS = frozenset(
-    {"no_signal", "queue_full", "queue_timeout", "queue_wait", "worker_unreachable"}
+    {"no_signal", "queue_full", "queue_timeout", "queue_wait", "warming_up", "worker_unreachable"}
 )
 VIA_HEADER = "X-Via"                  # every answer: local or overflow
 REASON_HEADER = "X-Overflow-Reason"   # overflow answers: the local refusal it replaced

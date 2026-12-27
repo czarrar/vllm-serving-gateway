@@ -6,7 +6,7 @@ The load score is the instructor's Class 6 `score_load()` (`gateway/signals.py`)
 
 ## How a worker is picked
 
-1. Keep workers whose last reading is at most 5 s old (`fresh()`). If none, return no worker; the request keeps waiting.
+1. Keep workers that are ready (`ready()`): their last reading is at most 5 s old (`fresh()`) and they are warm ([07 Warmup](07-warmup.md)). If none, return no worker; the request keeps waiting.
 2. Rank them by load, lowest first: (requests ÷ 256) + KV usage. Requests is vLLM's waiting + running, or the gateway's own count of requests sent and not yet answered (`in_flight`), whichever is larger.
 3. Keep the ones that pass admission's worker rules (`check_worker()`).
 4. **Near ties are random.** Among those, every worker within 0.01 of the best score is equally likely (`TIE_MARGIN`; 0.01 is one point of KV usage, or about 2 to 3 requests).

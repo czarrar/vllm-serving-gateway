@@ -83,6 +83,7 @@ class Worker:
     url: str
     state: WorkerState | None = None  # last /metrics reading; None = no numbers
     in_flight: int = 0                # requests sent here, answer not back yet
+    warm: bool = True                 # set by control/warmup.py; False = no user traffic
 
     def requests(self) -> int:
         reported = 0 if self.state is None else self.state.waiting + self.state.running
@@ -103,6 +104,11 @@ def fresh(workers: list[Worker], now: float) -> list[Worker]:
     ]
 
 
+def ready(workers: list[Worker], now: float) -> list[Worker]:
+    """Workers that may get user traffic: fresh numbers and warm."""
+    return [w for w in fresh(workers, now) if w.warm]
+
+
 def pick(
     workers: list[Worker],
     *,
@@ -115,9 +121,9 @@ def pick(
     one among those within TIE_MARGIN of the best.
 
     If none passes, the least-loaded one anyway, so the caller can report why.
-    None if no worker has fresh numbers.
+    None if no worker is ready (fresh numbers and warm).
     """
-    ranked = sorted(fresh(workers, now), key=load)
+    ranked = sorted(ready(workers, now), key=load)
     if not ranked:
         return None
     passing = [

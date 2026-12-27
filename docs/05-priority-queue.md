@@ -38,6 +38,7 @@ A request that leaves the line without reaching a worker (dropped, pushed out, c
 | `deadline_unmeetable` | 429 | none | the estimate is over its class's whole budget, so it never could have made it |
 | `queue_full` | 503 | 2 s | the line was full (refused on arrival, or pushed out by an interactive request) |
 | `no_signal` | 503 | 1 s | no worker had fresh numbers until its deadline passed |
+| `warming_up` | 503 | 5 s | workers had numbers, but none was warm until its deadline passed |
 | client gone | (499, not seen) | | the client disconnected; checked every 0.5 s |
 | `queue_wait` | 503 | 2 s | overflow on, interactive, waited 2 s and the fallback took it (the client sees this only if the fallback call then fails) |
 

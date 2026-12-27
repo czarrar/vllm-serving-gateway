@@ -2,7 +2,7 @@
 
 A gateway in front of two vLLM workers serving TinyLlama 1.1B. It refuses bad requests, holds the rest in a priority line until a worker can take them, and sends each to the less-loaded worker. When it is too busy, it can send a request to a fallback model instead. This page is the summary; [`docs/`](docs/README.md) has a page per component with every rule, decision and known gap.
 
-**Status (Dec 27, 2026):** guard, admission, routing, the priority queue and overflow are built and tested (142 tests) against fake workers and a fake fallback on a Mac. Not built yet: warmup, monitoring, the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM or a real fallback through this gateway yet.
+**Status (Dec 27, 2026):** guard, admission, routing, the priority queue, overflow and warmup are built and tested (165 tests) against fake workers and a fake fallback on a Mac. Not built yet: ramping a worker back up, monitoring, the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM or a real fallback through this gateway yet.
 
 ## Request path
 
@@ -37,6 +37,9 @@ Details: [01 Request path](docs/01-request-path.md).
 | Overflow | 503s and `502 worker_unreachable` go to the fallback; 429s, 400s and failures after connecting stay | Resending a request a worker may have run could answer it twice; a 429 would let a tenant skip its budget | [06](docs/06-overflow.md) |
 | Overflow | Interactive requests leave the line after 2 s; batch only on the line's drop | Waiting for the drop would use most of the 10 s budget first | [06](docs/06-overflow.md) |
 | Overflow | 64 output tokens, 20 calls in total, 10 a minute, pause 30 s after 3 failures in a row | Bounds spend on a paid fallback, and a down fallback doesn't slow every refusal | [06](docs/06-overflow.md) |
+| Warmup | A worker gets traffic only once its time to first token on practice requests has settled (within 20% of the round before, 2 to 5 rounds) | "Ready" from vLLM means the weights are loaded, not that the first requests are fast | [07](docs/07-warmup.md) |
+| Warmup | A warm worker is cold again after 10 s without fresh numbers, and warmed again when it returns | That is how a restart shows up, on any vLLM version; one missed reading doesn't count | [07](docs/07-warmup.md) |
+| Warmup | No warm worker: `503 warming_up`, which may overflow | Dashboards can tell a cold start from a dead worker | [07](docs/07-warmup.md) |
 
 ## The instructor's questions, so far
 
@@ -44,11 +47,12 @@ From the final project instructions, Part 8. Answers cover what exists today.
 
 | Question | Answer today |
 |---|---|
-| What dies at guardrails vs admit vs place vs queue? | **Guardrails** (`control/guard.py`): malformed or oversized requests, 400. **Admit** (`control/admission.py`, `admit()`): too long for the model (400), tenant over budget (429), no worker numbers (503). **Place** (`control/routing.py`): never refuses; it skips a worker that fails a rule (KV over 90%, more than 8 waiting in vLLM, not enough free KV, can't finish in time) and, if none passes, the request keeps waiting. **Queue** (`control/scheduler.py`): line full (503 `queue_full`), no worker could finish it before its deadline (503 `queue_timeout`), or it could never fit its budget (429 `deadline_unmeetable`). **Overflow** (`control/overflow.py`): when it is on and under its caps, the gateway's 503s above and `502 worker_unreachable` go to the fallback model instead of failing. |
+| What dies at guardrails vs admit vs place vs queue? | **Guardrails** (`control/guard.py`): malformed or oversized requests, 400. **Admit** (`control/admission.py`, `admit()`): too long for the model (400), tenant over budget (429), no worker numbers (503), no warm worker (503). **Place** (`control/routing.py`): never refuses; it skips a worker that fails a rule (KV over 90%, more than 8 waiting in vLLM, not enough free KV, can't finish in time) and, if none passes, the request keeps waiting. **Queue** (`control/scheduler.py`): line full (503 `queue_full`), no worker could finish it before its deadline (503 `queue_timeout`), or it could never fit its budget (429 `deadline_unmeetable`). **Overflow** (`control/overflow.py`): when it is on and under its caps, the gateway's 503s above and `502 worker_unreachable` go to the fallback model instead of failing. |
 | Where do you protect KV? | Four places: the guard caps the output limit at 512 and allows one answer per request; admission refuses prompt + `max_tokens` over 2,048; the line won't send to a worker over 90% full or without enough free KV for the request; routing prefers the worker with less KV in use. |
 | Where do you prioritize interactive traffic? | In the queue (`control/scheduler.py`): interactive tenants get a 10 s deadline and batch 30 s, the line is earliest deadline first, and when the line is full an interactive request pushes out the newest batch one. Per-tenant budgets also stop one tenant using every worker. |
 | What limited concurrency on this GPU? | Not measured yet. |
 | Which limiter do you expect to hit first? (Part 1) | To decide before the load test. |
+| Is the replica actually warm? (Part 6) | We don't hop KV (each request runs on one worker), so this is about a worker that starts or restarts. It is warm only once `control/warmup.py` says so: its time to first token on practice requests (short, long, the system prompt, four at once) has settled. Until then it gets no traffic. The GPU numbers, cold versus warm, are still to measure ([07](docs/07-warmup.md#the-proof-on-the-gpu)). |
 | Where are the app's tokens shared vs unique? | Not measured yet; needs the RAG app. Decides whether prefix-aware routing is worth it. |
 | Where do you hop? | Nowhere yet. |
 | Four production alerts, which pool to scale, what changes at 10x | Not yet. |
@@ -59,6 +63,7 @@ From the final project instructions, Part 8. Answers cover what exists today.
 - `KV_CAPACITY_TOKENS` and the three speeds in the time estimate are placeholders until measured on the GPU.
 - Load numbers can be a second old, so a burst can pass admission on one worker; the queue's 16-per-worker cap bounds it. See [04 Routing, Known gaps](docs/04-routing.md#known-gaps).
 - The queue's time-left drop trusts the placeholder time estimate, and its slot cap (16) is untuned. See [05 Priority queue, Known gaps](docs/05-priority-queue.md#known-gaps).
+- Warmup has only run against fake workers; how much warming real vLLM needs after it reports ready is unmeasured. A worker that just turned warm gets its full 16 slots at once until the ramp is built. See [07 Warmup, Known gaps](docs/07-warmup.md#known-gaps).
 - Overflow has only run against a fake fallback; Amazon Bedrock (gpt-oss-20b) is the planned real one. Its caps are for the whole gateway, so one tenant can use them all. See [06 Overflow, Known gaps](docs/06-overflow.md#known-gaps).
 
 ## Credit

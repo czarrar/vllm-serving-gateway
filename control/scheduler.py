@@ -179,25 +179,26 @@ class Scheduler:
     def dispatch(self, now: float) -> None:
         """One pass over the line, most urgent first: drop what can't make it,
         send what a worker can take now, skip what has to wait."""
-        fresh = routing.fresh(self.workers, now)
+        ready = routing.ready(self.workers, now)  # fresh numbers and warm
+        no_worker = "no_signal" if not routing.fresh(self.workers, now) else "warming_up"
         blocked: list[Ticket] = []  # still waiting, in front of the one being looked at
         held = False  # a request has been passed MAX_SKIPS times: send nothing past it
         for ticket in sorted(self.waiting, key=lambda t: (t.deadline, t.seq)):
-            if not fresh:  # no numbers: wait, unless the deadline is gone
+            if not ready:  # no ready worker: wait, unless the deadline is gone
                 if now >= ticket.deadline:
-                    self._drop(ticket, "no_signal", now)
+                    self._drop(ticket, no_worker, now)
                 else:
                     blocked.append(ticket)
                 continue
             best = min(
                 admission.estimate_seconds(w.state, ticket.prompt_tokens, ticket.max_tokens)
-                for w in fresh
+                for w in ready
             )
             if best > ticket.deadline - now:
                 # 429 only if it couldn't fit its budget even with nothing waiting;
                 # a drop caused by load is our problem, so 503.
                 idle = admission.estimate_seconds(
-                    dataclasses.replace(fresh[0].state, waiting=0),
+                    dataclasses.replace(ready[0].state, waiting=0),
                     ticket.prompt_tokens, ticket.max_tokens,
                 )
                 never = idle > ticket.deadline - ticket.arrived

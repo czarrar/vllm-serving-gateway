@@ -1,6 +1,6 @@
 # Inference final project
 
-Request path today: `curl → our gateway (guard → admission → priority line → pick a worker) → one of two workers`. On your Mac the workers are fakes that return a canned answer. When the gateway is too busy it can send a request to a fallback model instead (overflow; a fake one on the Mac). Warmup and monitoring come next, one reviewed step at a time.
+Request path today: `curl → our gateway (guard → admission → priority line → pick a worker) → one of two workers`. On your Mac the workers are fakes that return a canned answer. When the gateway is too busy it can send a request to a fallback model instead (overflow; a fake one on the Mac). A worker gets traffic only after warmup says it is warm. Ramping a worker back up and monitoring come next, one reviewed step at a time.
 
 ## Files
 
@@ -13,10 +13,11 @@ Request path today: `curl → our gateway (guard → admission → priority line
 | `control/routing.py` | Reads each worker's `/metrics` about once a second and picks the least-loaded worker (random on near ties) | Load score from Class 6 `gateway/signals.py`, metrics parsing from `router/pools.py` |
 | `control/scheduler.py` | The priority line: earliest deadline first, interactive tenants ahead of batch, at most 16 requests per worker | Ours; deadline drop idea from Class 6 `gateway/admission.py` |
 | `control/overflow.py` | Sends requests refused for load to a fallback model, with spend caps | Adapted from Class 6 `router/overflow.py` |
-| `cluster/mock_worker.py` | Fake vLLM worker for local tests, with a vLLM-style `/metrics` | Ours |
+| `control/warmup.py` | Sends practice requests to each cold worker and declares it warm once its time to first token settles | Ours; idea from Class 6 `router/warmup.py` |
+| `cluster/mock_worker.py` | Fake vLLM worker for local tests, with a vLLM-style `/metrics`, streaming, and an optional slow start | Ours |
 | `cluster/mock_overflow.py` | Fake fallback model for local tests; can be set to fail | Ours |
 | `cluster/baseline.sh`, `cluster/_common.sh` | Start the real vLLM worker on EC2 | Class 5, bound to `127.0.0.1` |
-| `tests/` | Guard, admission, routing, queue, overflow, token and gateway tests. No servers needed; the token test downloads the tokenizer once (skipped offline) | Ours |
+| `tests/` | Guard, admission, routing, queue, overflow, warmup, token and gateway tests. No servers needed; the token test downloads the tokenizer once (skipped offline) | Ours |
 | `reference/class5/` | The instructor's Class 5 gateway, unchanged, kept to compare against. Nothing runs from here | Class 5 |
 | `DESIGN.md`, `docs/` | The design summary and a page per component | Ours |
 | `.env.example` | Overflow settings: the fake fallback now, Bedrock later | Layout from Class 6 `.env.example` |
@@ -24,7 +25,7 @@ Request path today: `curl → our gateway (guard → admission → priority line
 
 ## How it works
 
-[`DESIGN.md`](DESIGN.md) is the one-page summary of the design and its decisions. [`docs/`](docs/README.md) has a page per component: the [request path](docs/01-request-path.md), [guard](docs/02-guard.md), [admission](docs/03-admission.md), [routing](docs/04-routing.md), [priority queue](docs/05-priority-queue.md) and [overflow](docs/06-overflow.md), each with its rules, decisions, known gaps and tests.
+[`DESIGN.md`](DESIGN.md) is the one-page summary of the design and its decisions. [`docs/`](docs/README.md) has a page per component: the [request path](docs/01-request-path.md), [guard](docs/02-guard.md), [admission](docs/03-admission.md), [routing](docs/04-routing.md), [priority queue](docs/05-priority-queue.md), [overflow](docs/06-overflow.md) and [warmup](docs/07-warmup.md), each with its rules, decisions, known gaps and tests.
 
 ## Run it on your Mac
 
@@ -59,9 +60,11 @@ Send several at once (end the curl with `&` and repeat it) to see them split acr
 
 To see the priority line, start the gateway with `MAX_IN_FLIGHT=1` (one request per worker at a time), send six requests at once, then two more with `-H 'X-Tenant: chat'`. Add `-i` to see `x-queue-ms`: the chat requests go out next, ahead of the batch requests that arrived first.
 
+To see warmup, start the workers with `MOCK_COLD_REQUESTS=7` (their first 7 requests, one practice round, are each 0.5 s slower). For the first couple of seconds the gateway answers `503 warming_up`; then `curl -s http://127.0.0.1:8766/stats` shows each worker `warm`, with the slowest time to first token per round (about 500 ms, then a few ms). Stop a worker for more than 10 s and `/stats` shows it `cold`; start it again and it is warmed again before it gets traffic. With the default fake workers warmup takes well under a second. `WARMUP=0` turns it off.
+
 To see overflow, start the fake fallback in another terminal (`.venv/bin/python -m uvicorn cluster.mock_overflow:app --host 127.0.0.1 --port 8100`) and the gateway with `OVERFLOW_BASE_URL=http://127.0.0.1:8100/v1 OVERFLOW_MODEL=mock-fallback`. Stop both workers and wait a couple of seconds: requests come back from the fallback with `x-via: overflow`. Or repeat the priority-line run with `OVERFLOW_PATIENCE_S=0.5`: the chat requests go to the fallback after half a second in line. `curl -s http://127.0.0.1:8766/stats` shows the counts. `.env.example` holds these settings: the fake fallback in use now, and Amazon Bedrock as the planned real one ([06 Overflow](docs/06-overflow.md#which-fallback)).
 
-Settings (environment variables): `WORKER_URLS` (comma-separated, default `http://127.0.0.1:8000,http://127.0.0.1:8001`), `SERVED_MODEL` (default `texttinyllama`), `TOKENIZER` (default `TinyLlama/TinyLlama-1.1B-Chat-v1.0`), `KV_CAPACITY_TOKENS` (per worker, default `100000`, a placeholder until we read vLLM's startup log), `INTERACTIVE_TENANTS` (comma-separated, default `chat`; everyone else is batch) `MAX_IN_FLIGHT` (requests per worker at a time, default `16`), and the `OVERFLOW_*` settings (off unless `OVERFLOW_BASE_URL` is set; see [06 Overflow](docs/06-overflow.md)). The gateway downloads the tokenizer (a few MB) from Hugging Face on first start.
+Settings (environment variables): `WORKER_URLS` (comma-separated, default `http://127.0.0.1:8000,http://127.0.0.1:8001`), `SERVED_MODEL` (default `texttinyllama`), `TOKENIZER` (default `TinyLlama/TinyLlama-1.1B-Chat-v1.0`), `KV_CAPACITY_TOKENS` (per worker, default `100000`, a placeholder until we read vLLM's startup log), `INTERACTIVE_TENANTS` (comma-separated, default `chat`; everyone else is batch) `MAX_IN_FLIGHT` (requests per worker at a time, default `16`), the `OVERFLOW_*` settings (off unless `OVERFLOW_BASE_URL` is set; see [06 Overflow](docs/06-overflow.md)), and the `WARMUP_*` settings (on by default; see [07 Warmup](docs/07-warmup.md#settings)). The gateway downloads the tokenizer (a few MB) from Hugging Face on first start.
 
 If the venv is missing: `uv venv --python 3.12 && uv pip install -r requirements.txt`.
 

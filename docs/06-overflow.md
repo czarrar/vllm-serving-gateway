@@ -23,6 +23,7 @@ Every answer from `/v1/chat/completions` carries `X-Via`: `local` or `overflow`.
 | Reason | Status | Leaves? | Why |
 |---|---|---|---|
 | `no_signal` | 503 | yes | No worker has fresh numbers; the fallback is the only place that can answer |
+| `warming_up` | 503 | yes | No worker is warm yet ([07 Warmup](07-warmup.md)); same reason |
 | `queue_full` | 503 | yes | We are full |
 | `queue_timeout` | 503 | yes | No worker could finish it in time |
 | `queue_wait` | 503 | yes | Interactive, waited 2 s in line; made only after taking a call under the caps. The client sees it only if that call then fails |

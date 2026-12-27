@@ -7,23 +7,24 @@ What happens to one `POST /v1/chat/completions`, in order. All of it is in `cont
 | 1 | `chat_completions()` | Parses the body | `400 bad_json` if it isn't a JSON object |
 | 2 | `guard.inspect()` | Checks the request's shape and size; allows one answer; fills in or caps the output limit as `max_tokens` | `400`, seven reasons ([02 Guard](02-guard.md)) |
 | 3 | `count_tokens()` (from `tokens.load_counter()`) | Counts prompt tokens with the model's chat template, as vLLM does (not yet checked against the count vLLM reports) | nothing |
-| 4 | `admission.admit()` | The request's own rules: fits the model, tenant has budget, some worker has fresh numbers. Charges the tenant ([03 Admission](03-admission.md)) | `400 too_long_for_model`, `429 tenant_tokens`, `503 no_signal` |
-| 5 | `scheduler.submit()`, `wait()` | Joins the priority line and waits until a worker can take it. For each waiting request, most urgent first, `routing.pick()` chooses a worker with a free slot ([04 Routing](04-routing.md)) and `admission.check_worker()` checks its load ([05 Priority queue](05-priority-queue.md)) | `503 queue_full`, `queue_timeout`, `no_signal`; `429 deadline_unmeetable` |
+| 4 | `admission.admit()` | The request's own rules: fits the model, tenant has budget, some worker has fresh numbers, and one of those is warm. Charges the tenant ([03 Admission](03-admission.md)) | `400 too_long_for_model`, `429 tenant_tokens`, `503 no_signal`, `503 warming_up` |
+| 5 | `scheduler.submit()`, `wait()` | Joins the priority line and waits until a worker can take it. For each waiting request, most urgent first, `routing.pick()` chooses a warm worker with a free slot ([04 Routing](04-routing.md)) and `admission.check_worker()` checks its load ([05 Priority queue](05-priority-queue.md)) | `503 queue_full`, `queue_timeout`, `no_signal`, `warming_up`; `429 deadline_unmeetable` |
 | 6 | `forward()` | Sends the request to the worker. Returns the worker's status and body (content-type kept, other headers dropped), plus `X-Worker` (which worker) and `X-Queue-Ms` (time in line). Afterwards `scheduler.release()` frees the worker's slot | `502`/`504` if the worker fails; these also carry both headers, unless a `502 worker_unreachable` went to the fallback (then only `X-Queue-Ms`) |
 | 7 | `overflow_or()` | When the gateway refuses for load (the 503s above, or `502 worker_unreachable`) and overflow is on, sends the request to the fallback model instead. Interactive requests also leave the line after 2 s, if overflow can take them (`Scheduler.wait()`). Every answer carries `X-Via: local` or `overflow` ([06 Overflow](06-overflow.md)) | the local refusal, if overflow is off, over its caps, or fails |
 
 Two things run outside the request:
 
-- **At startup** (`lifespan()`): read the `OVERFLOW_*` settings first, then create the shared HTTP client (600 s read timeout, 30 s connect), load the tokenizer once, create the tenant budgets, build the worker list from `WORKER_URLS`, create the priority line and the overflow client, and start the `/metrics` poller (with its own HTTP client) and the line's re-check. Startup fails if `WORKER_URLS` is empty, or if an `OVERFLOW_*` setting is invalid (for example `OVERFLOW_BASE_URL` without `OVERFLOW_MODEL`; see [06 Overflow](06-overflow.md#spend-limits)).
+- **At startup** (`lifespan()`): read the `OVERFLOW_*` and `WARMUP_*` settings first, then create the shared HTTP client (600 s read timeout, 30 s connect), load the tokenizer once, create the tenant budgets, build the worker list from `WORKER_URLS`, create the priority line and the overflow client, and start the `/metrics` poller (with its own HTTP client), the line's re-check and warmup (with its own HTTP client). Startup fails if `WORKER_URLS` is empty, or if an `OVERFLOW_*` or `WARMUP_*` setting is invalid (for example `OVERFLOW_BASE_URL` without `OVERFLOW_MODEL`; see [06 Overflow](06-overflow.md#spend-limits)).
 - **About every second** (`routing.poll()`): read each worker's `/metrics` into its `WorkerState`.
 - **Every 50 ms** (`Scheduler.run()`): check the line again, so deadlines and new readings take effect when no request arrives or finishes.
+- **Every 0.5 s** (`Warmup.run()`): start warming any cold worker that has fresh numbers, and mark a warm worker cold after 10 s without them ([07 Warmup](07-warmup.md)).
 
 ## Why this order
 
 - **Cheapest checks first.** The guard needs nothing but the request. Token counting needs the tokenizer but no network. The worker rules need worker numbers (headroom is free KV cache, see [03 Admission](03-admission.md)). A bad request is refused before any of the later work happens.
 - **Request rules at the door, worker rules in the line.** Whether the request fits the model or the tenant's budget doesn't change by waiting, so those refuse at once. Whether a worker has room does change, so a busy worker makes the request wait instead of failing.
 - **Pick the worker when sending, not on arrival.** The worker rules (KV pressure, vLLM's queue, headroom, time to finish) are about one worker, so the line picks and checks a worker at the moment it would send. The instructor's Class 6 gateway checks the fleet as a whole instead; ours checks the worker the request will actually go to.
-- **The tenant rule runs before `no_signal`.** An over-budget tenant gets `429 tenant_tokens` even when no worker can be seen, so it learns the problem is its own usage.
+- **The tenant rule runs before `no_signal` and `warming_up`.** An over-budget tenant gets `429 tenant_tokens` even when no worker can be seen, so it learns the problem is its own usage.
 - **Charged on joining, refunded if never sent.** A request that leaves the line without reaching a worker gets its tokens back.
 
 ## Status codes

@@ -15,18 +15,19 @@ The first rule that fails decides.
 | 1 | `too_long_for_model` | 400 | none | prompt tokens + `max_tokens` > 2,048 (TinyLlama's window) |
 | 2 | `tenant_tokens` | 429 | 2 s | the tenant has fewer tokens left than prompt + `max_tokens` |
 | 3 | `no_signal` | 503 | 1 s | no worker has numbers under 5 s old |
+| 4 | `warming_up` | 503 | 5 s | some worker has numbers, but none is warm yet ([07 Warmup](07-warmup.md)) |
 
 **Before sending to a worker** (`check_worker()`, used by routing and the priority queue). A failure here doesn't refuse the request; it waits in line, and that worker is skipped for now:
 
 | # | Reason | Fires when |
 |---|---|---|
-| 4 | `no_signal` | the worker's numbers are missing or over 5 s old |
-| 5 | `kv_pressure` | the worker's KV cache is over 90% full |
-| 6 | `queue_depth` | more than 8 requests wait inside the worker's vLLM |
-| 7 | `no_headroom` | free KV tokens < prompt + `max_tokens` |
-| 8 | `deadline_unmeetable` | estimated time to finish > time left before the request's deadline |
+| 5 | `no_signal` | the worker's numbers are missing or over 5 s old |
+| 6 | `kv_pressure` | the worker's KV cache is over 90% full |
+| 7 | `queue_depth` | more than 8 requests wait inside the worker's vLLM |
+| 8 | `no_headroom` | free KV tokens < prompt + `max_tokens` |
+| 9 | `deadline_unmeetable` | estimated time to finish > time left before the request's deadline |
 
-What the client finally sees if no worker frees up is the line's answer: `503 queue_timeout`, `503 queue_full`, `503 no_signal`, or `429 deadline_unmeetable` ([05 Priority queue](05-priority-queue.md#ways-out-of-the-line)). The reasons and their status codes all live in `SHED_HTTP`.
+What the client finally sees if no worker frees up is the line's answer: `503 queue_timeout`, `503 queue_full`, `503 no_signal`, `503 warming_up`, or `429 deadline_unmeetable` ([05 Priority queue](05-priority-queue.md#ways-out-of-the-line)). The reasons and their status codes all live in `SHED_HTTP`.
 
 **KV cache**: the GPU memory where vLLM keeps each token's attention keys and values while a request runs. Every prompt and output token takes space there, so it limits how many requests a worker can hold. **Headroom** is the free part.
 
@@ -52,7 +53,7 @@ What the client finally sees if no worker frees up is the line's answer: `503 qu
 
 ## Known gaps
 
-- **Two rules can't fire with today's settings.** The slowest request that gets past rule 6 is estimated at about 6.1 s (8 waiting × 0.2 s + 1,536 ÷ 4,000 + 512 × 8 ms; prompt + `max_tokens` can't exceed 2,048), under even the 10 s interactive budget, so `deadline_unmeetable` never refuses a request outright. (As a worker rule it does hold back a request whose time is nearly up; the line then drops it as `queue_timeout`.) And with 100,000 KV tokens, a worker under 90% full has about 10,000 free, more than any request needs (2,048 at most), so `no_headroom` never fires either; it can only fire on a worker that holds fewer than about 20,480 tokens. The tests reach both by setting their inputs directly. They start to matter once the speeds are measured, the timeout comes from the request, or a worker's KV cache is small (for example, two workers sharing one GPU).
+- **Two rules can't fire with today's settings.** The slowest request that gets past rule 7 (`queue_depth`) is estimated at about 6.1 s (8 waiting × 0.2 s + 1,536 ÷ 4,000 + 512 × 8 ms; prompt + `max_tokens` can't exceed 2,048), under even the 10 s interactive budget, so `deadline_unmeetable` never refuses a request outright. (As a worker rule it does hold back a request whose time is nearly up; the line then drops it as `queue_timeout`.) And with 100,000 KV tokens, a worker under 90% full has about 10,000 free, more than any request needs (2,048 at most), so `no_headroom` never fires either; it can only fire on a worker that holds fewer than about 20,480 tokens. The tests reach both by setting their inputs directly. They start to matter once the speeds are measured, the timeout comes from the request, or a worker's KV cache is small (for example, two workers sharing one GPU).
 - **`KV_CAPACITY_TOKENS` is a placeholder** (100,000). The real number comes from vLLM's startup log ("GPU KV cache size: ... tokens").
 - **Numbers are up to a second old.** Requests sent since the last reading aren't counted, so a burst between readings can all pass the KV, queue and headroom rules on one worker. The queue's slot cap (16 per worker) now bounds how big that burst can be.
 - **The tenant is trusted as sent.** Nothing checks who is asking.

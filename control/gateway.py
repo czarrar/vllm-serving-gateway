@@ -5,8 +5,9 @@ Request path: chat_completions() -> guard.inspect() -> count tokens
 admission.check_worker() choose the worker) -> forward() -> worker.
 A refusal for load (a 503, or 502 worker_unreachable) goes to the fallback
 model instead when overflow is on and under its caps (control/overflow.py).
-Background tasks read every worker's /metrics once a second (routing.poll())
-and re-check the line every 50 ms (Scheduler.run()).
+Background tasks read every worker's /metrics once a second (routing.poll()),
+re-check the line every 50 ms (Scheduler.run()), and warm up cold workers
+before they get traffic (control/warmup.py, Warmup.run()).
 
 The forwarding pattern (one shared httpx client, send, return the worker's
 body and status) is adapted from the instructor's Class 5 gateway:
@@ -24,7 +25,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from control import admission, guard, overflow, routing, scheduler, tokens
+from control import admission, guard, overflow, routing, scheduler, tokens, warmup
 
 WORKER_URLS = os.environ.get("WORKER_URLS", "http://127.0.0.1:8000,http://127.0.0.1:8001")
 # Tokens each worker's KV cache holds. Placeholder until we read the number
@@ -52,6 +53,7 @@ def make_workers(urls: str = WORKER_URLS) -> list[routing.Worker]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = overflow.Settings.from_env()  # first, so a bad setting fails before any download
+    warm_settings = warmup.Settings.from_env()
     # One HTTP client for the whole server, so connections to workers are reused.
     app.state.client = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=30.0))
     app.state.count_tokens = tokens.load_counter()  # loads the tokenizer once
@@ -65,9 +67,12 @@ async def lifespan(app: FastAPI):
     app.state.overflow = overflow.Overflow(settings, httpx.AsyncClient())
     # Its own client, so long generations can't use up the connections /metrics reads need.
     scraper = httpx.AsyncClient()
+    # Its own client too: practice requests shouldn't take user connections.
+    app.state.warmup = warmup.Warmup(warm_settings, app.state.workers, httpx.AsyncClient())
     tasks = [
         asyncio.create_task(routing.poll(scraper, app.state.workers, KV_CAPACITY_TOKENS)),
         asyncio.create_task(app.state.scheduler.run()),
+        asyncio.create_task(app.state.warmup.run()),
     ]
     try:
         yield
@@ -77,6 +82,8 @@ async def lifespan(app: FastAPI):
         for task in tasks:
             with suppress(asyncio.CancelledError):
                 await task
+        await app.state.warmup.stop()
+        await app.state.warmup.client.aclose()
         await scraper.aclose()
         await app.state.overflow.client.aclose()
         await app.state.client.aclose()
@@ -94,7 +101,7 @@ async def chat_completions(request: Request) -> Response:
 
 @app.get("/stats")
 async def stats(request: Request) -> dict:
-    return {"overflow": request.app.state.overflow.stats()}
+    return {"overflow": request.app.state.overflow.stats(), "warmup": request.app.state.warmup.stats()}
 
 
 async def serve(request: Request) -> Response:
@@ -120,6 +127,7 @@ async def serve(request: Request) -> Response:
         prompt_tokens=prompt_tokens,
         max_tokens=payload["max_tokens"],
         have_signal=bool(routing.fresh(state.workers, now)),
+        have_warm=bool(routing.ready(state.workers, now)),
         now=now,
     )
     if not decision.ok:
