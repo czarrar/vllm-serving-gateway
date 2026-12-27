@@ -8,8 +8,8 @@ tests/test_dashboards.py fails if the two differ, or if a panel names a
 metric that neither the gateway nor vLLM exports.
 
 Four dashboards, for the assignment's "walk us through the dashboards":
-- gateway: success and failures, refusals by stage and reason, overflow,
-  latency by priority
+- gateway: alerts firing, success and failures, refusals by stage and
+  reason, overflow, latency by priority
 - router: traffic per worker, in flight vs slots, our line vs vLLM's queue,
   time in line by priority
 - warmup-ramp: which workers may take traffic, their slots, and the time to
@@ -105,6 +105,12 @@ def gateway() -> dict:
     total = f"sum(rate({answers}[{RATE}]))"
     return _dash("gw-gateway", "Gateway: answers and refusals",
                  "Every answer once, by how far the request got (guard, admit, queue, worker) and why.", [
+        Panel("Alerts firing", [q(f"ALERTS{{alertstate=\"firing\"}}", "{{alertname}} {{worker}}")],
+              kind="state-timeline", w=24, h=4,
+              description="Rules in monitoring/alerts.yml; a bar while one fires. Pending ones are at Prometheus /alerts.",
+              extra={"options": {"showValue": "never", "mergeValues": True, "rowHeight": 0.8,
+                                 "legend": {"showLegend": False}},
+                     "fieldConfig": {"defaults": {"noValue": "Nothing firing"}, "overrides": []}}),
         Panel("Answers / s", [q(total)], kind="stat", w=6, h=4),
         Panel("Answered 200", [q(f'sum(rate({answers}{{code="200"}}[{RATE}])) / {total}')],
               kind="stat", unit="percentunit", w=6, h=4, description="Share of answers that were 200, local or overflow."),
@@ -178,7 +184,7 @@ def warmup_ramp() -> dict:
               extra={"options": {"showValue": "never", "mergeValues": True, "rowHeight": 0.8,
                                  "legend": {"showLegend": False}}}),
         Panel("Ramp stopped short (capped)", [q("max(gateway_ramp_capped)")], kind="stat", w=4, h=8,
-              description="1: a worker's ramp ended below full slots. An alert in production."),
+              description="1: a worker's ramp ended below full slots. Alert RampCapped (a ticket)."),
         Panel("Ready", [q("gateway_worker_ready", "{{worker}}")], w=12,
               extra={"fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []}}),
         Panel("Slots and in flight", [

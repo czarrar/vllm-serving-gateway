@@ -92,7 +92,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "1: a worker's ramp ended below full slots. An alert in production."
+      "description": "1: a worker's ramp ended below full slots. Alert RampCapped (a ticket)."
     },
     {
       "id": 3,

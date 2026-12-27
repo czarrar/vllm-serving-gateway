@@ -42,7 +42,7 @@ One counter answers "what dies at guardrails vs admit vs queue" (by `stage`), "s
 
 | Dashboard | Panels | Assignment item |
 |---|---|---|
-| Gateway: answers and refusals | answers per second, share 200, share overflow, overflow calls left; answers by status; not-ok answers (our refusals and workers' errors) by stage and by reason; overflow answered, skipped and failed; time to answer p50/p95/p99 by priority | Success and failures; gateway and admission, sheds by reason |
+| Gateway: answers and refusals | alerts firing ([10](10-alerts.md)); answers per second, share 200, share overflow, overflow calls left; answers by status; not-ok answers (our refusals and workers' errors) by stage and by reason; overflow answered, skipped and failed; time to answer p50/p95/p99 by priority | Success and failures; gateway and admission, sheds by reason |
 | Router and queue | traffic per worker; in flight vs slots; load score; our line's depth by priority; vLLM's waiting and running per worker; time in line p50/p99 by priority; requests that left the line without a worker; reading age; ready | Router; queue depth by pod |
 | Warmup and ramp | each worker's warmup and ramp state over time; capped; ready; slots and in flight; vLLM's time to first token p95 and mean per worker; warm | The warmup proof; Part 5's ramp |
 | vLLM workers | running and waiting; KV cache in use; preemptions; time to first token and between tokens; time waiting in vLLM and in total; prompt and generated tokens per second; prefix cache hit rate | vLLM |
@@ -80,7 +80,6 @@ After editing a panel in `monitoring/dashboards.py`, run `.venv/bin/python -m mo
 ## Known gaps
 
 - **Run only against the fake workers.** They export three of vLLM's gauges and the time-to-first-token histogram, so most of the vLLM dashboard is empty on the Mac.
-- **No alerts yet.** Part 8 asks for four; candidates are in the panels (a capped ramp, no ready worker, refusals over a share of answers, interactive p99 in line over its budget). They come with the EC2 run.
 - **Percentiles are bucket-bound.** `histogram_quantile()` interpolates inside a bucket, so a p99 near a bucket edge can be off by the bucket's width (see [08 Ramp](08-ramp.md#reading-p95-from-vllms-buckets) for vLLM's).
 - **Counters start at zero when the gateway restarts.** `rate()` and `increase()` handle that; a raw counter panel would drop.
 - **The Linux override is untested.** Only the Mac setup (Docker Desktop) has run; the override is for the EC2 run.

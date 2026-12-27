@@ -5,3 +5,4 @@ prometheus-client==0.26.0  # the gateway's /metrics
 transformers==5.27.1  # tokenizer only; no PyTorch needed
 jinja2>=3.1          # transformers needs it to apply chat templates
 pytest>=8
+pyyaml>=6            # tests read monitoring/*.yml

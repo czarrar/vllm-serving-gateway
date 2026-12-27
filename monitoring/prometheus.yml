@@ -11,6 +11,10 @@ global:
   scrape_interval: 5s
   evaluation_interval: 5s
 
+# The alert rules (docs/10-alerts.md), next to this file in the container.
+rule_files:
+  - alerts.yml
+
 scrape_configs:
   - job_name: gateway
     static_configs:

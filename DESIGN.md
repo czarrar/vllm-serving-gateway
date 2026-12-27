@@ -2,7 +2,7 @@
 
 A gateway in front of two vLLM workers serving TinyLlama 1.1B. It refuses bad requests, holds the rest in a priority line until a worker can take them, and sends each to the less-loaded worker. When it is too busy, it can send a request to a fallback model instead. This page is the summary; [`docs/`](docs/README.md) has a page per component with every rule, decision and known gap.
 
-**Status (Dec 27, 2026):** guard, admission, routing, the priority queue, overflow, warmup, the ramp and monitoring (the gateway's `/metrics`, Prometheus, four Grafana dashboards) are built and tested (223 tests) against fake workers and a fake fallback on a Mac. Not built yet: alerts, the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM or a real fallback through this gateway yet.
+**Status (Dec 27, 2026):** guard, admission, routing, the priority queue, overflow, warmup, the ramp, monitoring (the gateway's `/metrics`, Prometheus, four Grafana dashboards) and alerts (four pages, one ticket) are built and tested (230 tests) against fake workers and a fake fallback on a Mac. Not built yet: the RAG app that drives traffic, and the second worker on EC2. Nothing has run against real vLLM or a real fallback through this gateway yet.
 
 ## Request path
 
@@ -47,6 +47,7 @@ Details: [01 Request path](docs/01-request-path.md).
 | Metrics | Count every answer once, labelled by the stage it reached (guard, admit, queue, worker), its reason, status, priority and worker | One counter answers what dies where and why, and refusals and successes add up to the total; an overflow answer keeps the reason it replaced | [09](docs/09-metrics.md) |
 | Metrics | No tenant label | The tenant comes from a client header, so a client could make unlimited series; budget refusals still show as `tenant_tokens` | [09](docs/09-metrics.md) |
 | Metrics | Read the line, workers, warmup and ramp at scrape time; scrape vLLM directly | No second copy of any number that could drift from what the gateway uses | [09](docs/09-metrics.md) |
+| Alerts | Page on two symptoms for interactive users (refused, slow) and two broken parts (gateway, worker); a capped ramp is a ticket | A page should mean users are hurt and say where to look; KV, preemptions and overflow are causes that show up in the two symptoms. Batch refusals never page: shedding batch is the design | [10](docs/10-alerts.md) |
 
 ## The instructor's questions, so far
 
@@ -63,7 +64,8 @@ From the final project instructions, Part 8. Answers cover what exists today. Ea
 | Is the replica actually warm? (Part 6) | We don't hop KV (each request runs on one worker), so this is about a worker that starts or restarts. It is warm only once `control/warmup.py` says so: its time to first token on practice requests (short, long, the system prompt, four at once) has settled. Until then it gets no traffic. The GPU numbers, cold versus warm, are still to measure ([07](docs/07-warmup.md#the-proof-on-the-gpu)). |
 | Where are the app's tokens shared vs unique? | Not measured yet; needs the RAG app. Decides whether prefix-aware routing is worth it. |
 | Where do you hop? | Nowhere yet. |
-| Four production alerts, which pool to scale, what changes at 10x | Not yet. |
+| Four production alerts? | `monitoring/alerts.yml`: `GatewayDown` (1 min), `WorkerNotReady` per worker (5 min), `InteractiveRefused` (over 5% of interactive answers refused for capacity, 2 min), `InteractiveSlow` (interactive p95 over 8 s against a 10 s budget, 5 min); plus a ticket, `RampCapped`. No alert on batch refusals ([10](docs/10-alerts.md)). |
+| Which pool to scale, what changes at 10x | Not yet. |
 
 ## Known gaps that matter most
 
@@ -73,7 +75,7 @@ From the final project instructions, Part 8. Answers cover what exists today. Ea
 - The queue's time-left drop trusts the placeholder time estimate, and its slot cap (16) is untuned. See [05 Priority queue, Known gaps](docs/05-priority-queue.md#known-gaps).
 - Warmup has only run against fake workers; how much warming real vLLM needs after it reports ready is unmeasured. See [07 Warmup, Known gaps](docs/07-warmup.md#known-gaps).
 - The ramp's 1.5x and 50 ms are guesses until we see real vLLM at 4, 8 and 16 requests, and vLLM's wide buckets above 100 ms blur p95. Once a worker is at full slots, only a restart is watched for, not its speed. See [08 Ramp, Known gaps](docs/08-ramp.md#known-gaps).
-- Monitoring has only run against the fake workers, so most of the vLLM dashboard is empty, and there are no alerts yet. See [09 Metrics, Known gaps](docs/09-metrics.md#known-gaps).
+- Monitoring has only run against the fake workers, so most of the vLLM dashboard is empty. The alerts' thresholds (5%, 8 s, 5 minutes for a restart) come from the code's budgets, not measured traffic, and nothing sends them anywhere. See [09 Metrics, Known gaps](docs/09-metrics.md#known-gaps) and [10 Alerts, Known gaps](docs/10-alerts.md#known-gaps).
 - Overflow has only run against a fake fallback; Amazon Bedrock (gpt-oss-20b) is the planned real one. Its caps are for the whole gateway, so one tenant can use them all. See [06 Overflow, Known gaps](docs/06-overflow.md#known-gaps).
 
 ## Credit

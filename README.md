@@ -16,11 +16,11 @@ Request path today: `curl → our gateway (guard → admission → priority line
 | `control/warmup.py` | Sends practice requests to each cold worker and declares it warm once its time to first token settles | Ours; idea from Class 6 `router/warmup.py` |
 | `control/ramp.py` | Gives a worker that has just come back 4 slots in the line, then 8, then 16, while its time to first token (from vLLM's `/metrics`) holds | Ours |
 | `control/metrics.py` | The gateway's `/metrics`: every answer counted by stage, reason and worker, time to answer and time in line by priority, and each worker's slots, readiness, warmup and ramp state | Ours; metric set after Class 7 `gateway/metrics.py` |
-| `monitoring/` | Prometheus and Grafana in `docker compose`, and `dashboards.py`, which writes the four dashboards | Layout from Class 5 `monitoring/`; panel helpers from Class 7 `observability/dashboards.py` |
+| `monitoring/` | Prometheus and Grafana in `docker compose`; `dashboards.py`, which writes the four dashboards; `alerts.yml`, four alerts that page and one ticket, with promtool tests in `alerts_test.yml` | Layout from Class 5 `monitoring/`; panel helpers from Class 7 `observability/dashboards.py`; alert file layout from Class 8 `prometheus-alerts.yaml` |
 | `cluster/mock_worker.py` | Fake vLLM worker for local tests, with a vLLM-style `/metrics`, streaming, and an optional slow start | Ours |
 | `cluster/mock_overflow.py` | Fake fallback model for local tests; can be set to fail | Ours |
 | `cluster/baseline.sh`, `cluster/_common.sh` | Start the real vLLM worker on EC2 | Class 5, bound to `127.0.0.1` |
-| `tests/` | Guard, admission, routing, queue, overflow, warmup, ramp, metrics, dashboard, token and gateway tests. No servers needed; the token test downloads the tokenizer once (skipped offline) | Ours |
+| `tests/` | Guard, admission, routing, queue, overflow, warmup, ramp, metrics, dashboard, alert, token and gateway tests. No servers needed; the token test downloads the tokenizer once (skipped offline) | Ours |
 | `reference/class5/` | The instructor's Class 5 gateway, unchanged, kept to compare against. Nothing runs from here | Class 5 |
 | `DESIGN.md`, `docs/` | The design summary and a page per component | Ours |
 | `.env.example` | Overflow settings: the fake fallback now, Bedrock later | Layout from Class 6 `.env.example` |
@@ -28,7 +28,7 @@ Request path today: `curl → our gateway (guard → admission → priority line
 
 ## How it works
 
-[`DESIGN.md`](DESIGN.md) is the one-page summary of the design and its decisions. [`docs/`](docs/README.md) has a page per component: the [request path](docs/01-request-path.md), [guard](docs/02-guard.md), [admission](docs/03-admission.md), [routing](docs/04-routing.md), [priority queue](docs/05-priority-queue.md), [overflow](docs/06-overflow.md), [warmup](docs/07-warmup.md), [ramp](docs/08-ramp.md) and [metrics and dashboards](docs/09-metrics.md), each with its rules, decisions, known gaps and tests.
+[`DESIGN.md`](DESIGN.md) is the one-page summary of the design and its decisions. [`docs/`](docs/README.md) has a page per component: the [request path](docs/01-request-path.md), [guard](docs/02-guard.md), [admission](docs/03-admission.md), [routing](docs/04-routing.md), [priority queue](docs/05-priority-queue.md), [overflow](docs/06-overflow.md), [warmup](docs/07-warmup.md), [ramp](docs/08-ramp.md), [metrics and dashboards](docs/09-metrics.md) and [alerts](docs/10-alerts.md), each with its rules, decisions, known gaps and tests.
 
 ## Run it on your Mac
 
@@ -67,7 +67,7 @@ To see warmup, start the workers with `MOCK_COLD_REQUESTS=7` (their first 7 requ
 
 To see the ramp, start the workers with `MOCK_DELAY_S=0.2` and the gateway with `RAMP_STEP_S=2`, then keep about 40 requests going at once (with several `x-tenant` values, so no tenant runs out of budget). The `ramp` section of `/stats` shows each worker at 4 slots, then 8, then `full`, with the p95 and mean time to first token of each step. Restart a worker with `MOCK_LOAD_S=0.1` (each request waits 0.1 s more for every request already running) and its time to first token at 8 slots is worse than at 4, so it goes back to 4; after 8 tries it stays at 4, shown as `capped`. `RAMP=0` turns it off.
 
-To see the dashboards, start Docker, then `cd monitoring && docker compose up -d` while the workers and gateway run. Grafana is at http://127.0.0.1:3000 (admin / admin), in the Gateway folder; `curl -s http://127.0.0.1:8766/metrics` shows the gateway's own numbers ([09 Metrics](docs/09-metrics.md#run-it)).
+To see the dashboards, start Docker, then `cd monitoring && docker compose up -d` while the workers and gateway run. Grafana is at http://127.0.0.1:3000 (admin / admin), in the Gateway folder; `curl -s http://127.0.0.1:8766/metrics` shows the gateway's own numbers ([09 Metrics](docs/09-metrics.md#run-it)). Alerts are at http://127.0.0.1:9090/alerts and on the Gateway dashboard ([10 Alerts](docs/10-alerts.md)).
 
 To see overflow, start the fake fallback in another terminal (`.venv/bin/python -m uvicorn cluster.mock_overflow:app --host 127.0.0.1 --port 8100`) and the gateway with `OVERFLOW_BASE_URL=http://127.0.0.1:8100/v1 OVERFLOW_MODEL=mock-fallback`. Stop both workers and wait a couple of seconds: requests come back from the fallback with `x-via: overflow`. Or repeat the priority-line run with `OVERFLOW_PATIENCE_S=0.5`: the chat requests go to the fallback after half a second in line. `curl -s http://127.0.0.1:8766/stats` shows the counts. `.env.example` holds these settings: the fake fallback in use now, and Amazon Bedrock as the planned real one ([06 Overflow](docs/06-overflow.md#which-fallback)).
 

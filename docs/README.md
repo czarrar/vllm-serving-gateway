@@ -13,6 +13,7 @@ These pages explain what each part of the gateway does and why it was built that
 | [07 Warmup](07-warmup.md) | Declaring a worker warm only once its time to first token has settled, and noticing a restart |
 | [08 Ramp](08-ramp.md) | Giving a worker that has just come back 4 slots, then 8, then 16, while its time to first token holds |
 | [09 Metrics and dashboards](09-metrics.md) | What the gateway's `/metrics` counts, what Prometheus reads, and the four Grafana dashboards |
+| [10 Alerts](10-alerts.md) | The four alerts that page (gateway down, worker not ready, interactive refused, interactive slow), the one ticket (capped ramp), and what we chose not to alert on |
 
 Not built yet: the RAG app that drives traffic, and the second vLLM worker on EC2. Each gets a page when it lands.
 

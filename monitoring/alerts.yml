@@ -1,0 +1,77 @@
+# Alert rules Prometheus checks every 5 s (evaluation_interval in prometheus.yml).
+# Four pages and one ticket; docs/10-alerts.md says why these and not others.
+# Firing and pending alerts show at http://127.0.0.1:9090/alerts and on the
+# Gateway dashboard. No Alertmanager, as in the instructor's Class 8 setup, so
+# nothing is sent anywhere.
+# Tests: monitoring/alerts_test.yml (promtool test rules) and tests/test_alerts.py.
+
+groups:
+  - name: gateway
+    rules:
+      # Without the gateway's scrape, every rule below has no data and stays quiet.
+      - alert: GatewayDown
+        expr: up{job="gateway"} == 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: Prometheus has not reached the gateway for 1 minute. Clients get no answers, and the other alerts can't fire.
+
+      # Ready: fresh vLLM numbers and warm. A restart (load weights, warm up)
+      # should be over well inside 5 minutes; longer and the worker is stuck.
+      - alert: WorkerNotReady
+        expr: gateway_worker_ready == 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.worker }} has not been ready for 5 minutes, so it gets no traffic. Check vLLM on it."
+
+      # What an interactive user sees: refused or failed (any 5xx, or 429
+      # deadline_unmeetable), over 5% of their answers in 5 minutes. Mostly
+      # capacity refusals, but a worker error or a gateway crash counts too. Left
+      # out of both sides of the share: 400s (their own bad requests), 429
+      # tenant_tokens (their budget, working as meant; a tenant hammering past it
+      # would otherwise hide real refusals), 499 (they left). An overflow answer
+      # is a 200, so it counts as answered. Batch refusals are left out on purpose: shedding batch is the
+      # line doing its job. At least 30 interactive answers in the window, so
+      # 1 refusal in 3 at a quiet hour doesn't page.
+      - alert: InteractiveRefused
+        expr: |
+          (
+            sum(rate(gateway_answers_total{priority="interactive", code=~"5..|429", reason!="tenant_tokens"}[5m]))
+            /
+            sum(rate(gateway_answers_total{priority="interactive", code!~"400|499", reason!="tenant_tokens"}[5m]))
+          ) > 0.05
+          and
+          sum(increase(gateway_answers_total{priority="interactive", code!~"400|499", reason!="tenant_tokens"}[5m])) >= 30
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of interactive requests refused or failed over 5 minutes (alert over 5%)."
+
+      # Interactive requests have 10 s from arrival to answer (scheduler.BUDGET_S);
+      # p95 over 8 s means the slow end is near or past it. 8 is a
+      # bucket edge in gateway_request_seconds. 200s only, local or overflow.
+      - alert: InteractiveSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(gateway_request_seconds_bucket{priority="interactive"}[5m]))) > 8
+          and
+          sum(increase(gateway_request_seconds_count{priority="interactive"}[5m])) >= 30
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Interactive p95 time to answer is {{ $value | humanizeDuration }} over 5 minutes (alert over 8 s; the budget is 10 s)."
+
+      # A ticket, not a page: the worker still serves, with fewer slots, until
+      # it next restarts. Someone should look at why its time to first token
+      # got worse at more slots.
+      - alert: RampCapped
+        expr: gateway_ramp_capped == 1
+        for: 1m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.worker }}'s ramp stopped short of full slots: its time to first token got worse as slots grew."

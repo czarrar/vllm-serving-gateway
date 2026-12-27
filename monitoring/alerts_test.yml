@@ -1,0 +1,220 @@
+# Unit tests for alerts.yml, run by promtool (inside the Prometheus image):
+#   docker run --rm -v "$PWD/monitoring":/m:ro -w /m --entrypoint promtool \
+#     prom/prometheus:v3.17.0 test rules alerts_test.yml
+# tests/test_alerts.py runs this too, when Docker or promtool is available.
+# Each case: made-up scrapes, then which alerts are firing at a given time.
+# An alert still inside its `for` is pending, which counts as not firing here.
+
+rule_files: [alerts.yml]
+evaluation_interval: 5s
+
+tests:
+  # Gateway unreachable from 60 s on: pending at 1:50, firing at 2:30.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="gateway", instance="gw:8766"}'
+        values: '1x3 0x20'
+    alert_rule_test:
+      - {eval_time: 1m50s, alertname: GatewayDown, exp_alerts: []}
+      - eval_time: 2m30s
+        alertname: GatewayDown
+        exp_alerts:
+          - exp_labels: {severity: page, job: gateway, instance: "gw:8766"}
+            exp_annotations:
+              summary: Prometheus has not reached the gateway for 1 minute. Clients get no answers, and the other alerts can't fire.
+
+  # worker-1 down from 60 s and stays down; worker-0 restarts, down 4 minutes.
+  - interval: 15s
+    input_series:
+      - series: 'gateway_worker_ready{job="gateway", instance="gw:8766", worker="worker-0"}'
+        values: '1x3 0x15 1x30'
+      - series: 'gateway_worker_ready{job="gateway", instance="gw:8766", worker="worker-1"}'
+        values: '1x3 0x45'
+    alert_rule_test:
+      - {eval_time: 4m45s, alertname: WorkerNotReady, exp_alerts: []}
+      - {eval_time: 5m50s, alertname: WorkerNotReady, exp_alerts: []}
+      - eval_time: 7m
+        alertname: WorkerNotReady
+        exp_alerts:
+          - exp_labels: {severity: page, job: gateway, instance: "gw:8766", worker: worker-1}
+            exp_annotations:
+              summary: worker-1 has not been ready for 5 minutes, so it gets no traffic. Check vLLM on it.
+
+  # 10% of interactive answers are 503 queue_full: fires after 2 minutes.
+  - interval: 15s
+    input_series:
+      - series: 'gateway_answers_total{stage="worker", reason="ok", code="200", via="local", priority="interactive", worker="worker-0"}'
+        values: '0+90x40'
+      - series: 'gateway_answers_total{stage="queue", reason="queue_full", code="503", via="local", priority="interactive", worker="none"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: InteractiveRefused, exp_alerts: []}
+      - eval_time: 4m
+        alertname: InteractiveRefused
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: 10% of interactive requests refused or failed over 5 minutes (alert over 5%).
+
+  # Also refused: 429 deadline_unmeetable and a worker timing out (504), 5% each.
+  - interval: 15s
+    input_series:
+      - series: 'gateway_answers_total{stage="worker", reason="ok", code="200", via="local", priority="interactive", worker="worker-0"}'
+        values: '0+90x40'
+      - series: 'gateway_answers_total{stage="queue", reason="deadline_unmeetable", code="429", via="local", priority="interactive", worker="none"}'
+        values: '0+5x40'
+      - series: 'gateway_answers_total{stage="worker", reason="worker_timeout", code="504", via="local", priority="interactive", worker="worker-0"}'
+        values: '0+5x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: InteractiveRefused
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: 10% of interactive requests refused or failed over 5 minutes (alert over 5%).
+
+  # 10% refused, plus a tenant hammering past its budget (429 tenant_tokens,
+  # twice the rest of the traffic). Its 429s are left out of both sides of the
+  # share, so they can't hide the 10%.
+  - interval: 15s
+    input_series:
+      - series: 'gateway_answers_total{stage="worker", reason="ok", code="200", via="local", priority="interactive", worker="worker-0"}'
+        values: '0+90x40'
+      - series: 'gateway_answers_total{stage="queue", reason="queue_full", code="503", via="local", priority="interactive", worker="none"}'
+        values: '0+10x40'
+      - series: 'gateway_answers_total{stage="admit", reason="tenant_tokens", code="429", via="local", priority="interactive", worker="none"}'
+        values: '0+200x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: InteractiveRefused
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: 10% of interactive requests refused or failed over 5 minutes (alert over 5%).
+
+  # 4% refused: under the threshold, no alert.
+  - interval: 15s
+    input_series:
+      - series: 'gateway_answers_total{stage="worker", reason="ok", code="200", via="local", priority="interactive", worker="worker-0"}'
+        values: '0+96x40'
+      - series: 'gateway_answers_total{stage="queue", reason="queue_full", code="503", via="local", priority="interactive", worker="none"}'
+        values: '0+4x40'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: InteractiveRefused, exp_alerts: []}
+
+  # Not capacity refusals of interactive requests, so no alert: batch shed by
+  # the line, a tenant over its budget, bad requests, clients that left, and
+  # 503s that overflow answered (counted as 200 via overflow).
+  - interval: 15s
+    input_series:
+      - series: 'gateway_answers_total{stage="worker", reason="ok", code="200", via="local", priority="interactive", worker="worker-0"}'
+        values: '0+90x40'
+      - series: 'gateway_answers_total{stage="queue", reason="queue_full", code="503", via="local", priority="batch", worker="none"}'
+        values: '0+500x40'
+      - series: 'gateway_answers_total{stage="admit", reason="tenant_tokens", code="429", via="local", priority="interactive", worker="none"}'
+        values: '0+50x40'
+      - series: 'gateway_answers_total{stage="guard", reason="model_not_allowed", code="400", via="local", priority="interactive", worker="none"}'
+        values: '0+50x40'
+      - series: 'gateway_answers_total{stage="queue", reason="client_gone", code="499", via="local", priority="interactive", worker="none"}'
+        values: '0+50x40'
+      - series: 'gateway_answers_total{stage="queue", reason="queue_full", code="200", via="overflow", priority="interactive", worker="none"}'
+        values: '0+50x40'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: InteractiveRefused, exp_alerts: []}
+
+  # Half refused, but only about 20 interactive answers in 5 minutes: no page.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_answers_total{stage="worker", reason="ok", code="200", via="local", priority="interactive", worker="worker-0"}'
+        values: '0+2x20'
+      - series: 'gateway_answers_total{stage="queue", reason="queue_full", code="503", via="local", priority="interactive", worker="none"}'
+        values: '0+2x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: InteractiveRefused, exp_alerts: []}
+
+  # Every interactive answer takes 8 to 10 s: p95 9.9 s, fires after 5 minutes.
+  # Batch at the same speed alone would not.
+  - interval: 15s
+    input_series:
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="6"}'
+        values: '0x40'
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="8"}'
+        values: '0x40'
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="10"}'
+        values: '0+10x40'
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="+Inf"}'
+        values: '0+10x40'
+      - series: 'gateway_request_seconds_count{priority="interactive", via="local"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: InteractiveSlow, exp_alerts: []}
+      - eval_time: 7m
+        alertname: InteractiveSlow
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: Interactive p95 time to answer is 9.9s over 5 minutes (alert over 8 s; the budget is 10 s).
+
+  # Interactive answers at 6 to 8 s: p95 7.9 s, under 8 s, no alert.
+  - interval: 15s
+    input_series:
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="6"}'
+        values: '0x40'
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="8"}'
+        values: '0+10x40'
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="+Inf"}'
+        values: '0+10x40'
+      - series: 'gateway_request_seconds_count{priority="interactive", via="local"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: InteractiveSlow, exp_alerts: []}
+
+  # Every interactive answer slow, but only about 20 in 5 minutes: no page.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="8"}'
+        values: '0x20'
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="10"}'
+        values: '0+4x20'
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="+Inf"}'
+        values: '0+4x20'
+      - series: 'gateway_request_seconds_count{priority="interactive", via="local"}'
+        values: '0+4x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: InteractiveSlow, exp_alerts: []}
+
+  # Batch at 8 to 10 s, interactive fast: no alert.
+  - interval: 15s
+    input_series:
+      - series: 'gateway_request_seconds_bucket{priority="batch", via="local", le="8"}'
+        values: '0x40'
+      - series: 'gateway_request_seconds_bucket{priority="batch", via="local", le="10"}'
+        values: '0+10x40'
+      - series: 'gateway_request_seconds_bucket{priority="batch", via="local", le="+Inf"}'
+        values: '0+10x40'
+      - series: 'gateway_request_seconds_count{priority="batch", via="local"}'
+        values: '0+10x40'
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="1"}'
+        values: '0+10x40'
+      - series: 'gateway_request_seconds_bucket{priority="interactive", via="local", le="+Inf"}'
+        values: '0+10x40'
+      - series: 'gateway_request_seconds_count{priority="interactive", via="local"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: InteractiveSlow, exp_alerts: []}
+
+  # worker-1's ramp caps at 60 s: a ticket after 1 minute.
+  - interval: 15s
+    input_series:
+      - series: 'gateway_ramp_capped{job="gateway", instance="gw:8766", worker="worker-0"}'
+        values: '0x20'
+      - series: 'gateway_ramp_capped{job="gateway", instance="gw:8766", worker="worker-1"}'
+        values: '0x3 1x20'
+    alert_rule_test:
+      - {eval_time: 1m50s, alertname: RampCapped, exp_alerts: []}
+      - eval_time: 3m
+        alertname: RampCapped
+        exp_alerts:
+          - exp_labels: {severity: ticket, job: gateway, instance: "gw:8766", worker: worker-1}
+            exp_annotations:
+              summary: "worker-1's ramp stopped short of full slots: its time to first token got worse as slots grew."

@@ -46,16 +46,21 @@ def test_panels_fit_the_grid_without_overlap(name):
     assert len({d()["uid"] for d in dashboards.DASHBOARDS.values()}) == len(dashboards.DASHBOARDS)
 
 
-@pytest.mark.anyio
-async def test_every_metric_in_a_panel_exists():
+async def gateway_names() -> set[str]:
+    """Every series name in the gateway's /metrics, after one good and one bad answer."""
     async with call_gateway(recorder([])) as gw:
         await gw.post("/v1/chat/completions", json=GOOD)
         await gw.post("/v1/chat/completions", json={**GOOD, "model": "gpt-5"})
         text = (await gw.get("/metrics")).text
     families = list(text_string_to_metric_families(text))
     # A labelled counter with nothing counted yet has no samples, only its name.
-    ours = ({s.name for f in families for s in f.samples}
+    return ({s.name for f in families for s in f.samples}
             | {f.name + "_total" for f in families if f.type == "counter"})
+
+
+@pytest.mark.anyio
+async def test_every_metric_in_a_panel_exists():
+    ours = await gateway_names()
     used = {n for d in dashboards.DASHBOARDS.values() for e in exprs(d()) for n in NAME.findall(e)}
     assert {n for n in used if n.startswith("gateway_")} <= ours
     assert {n for n in used if n.startswith("vllm:")} <= VLLM
