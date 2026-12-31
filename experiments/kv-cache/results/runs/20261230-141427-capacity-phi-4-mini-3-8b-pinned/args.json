@@ -1,0 +1,33 @@
+{
+ "run_id": "20261230-141427-capacity-phi-4-mini-3-8b-pinned",
+ "model": "Phi-4-mini 3.8B",
+ "mode": "pinned",
+ "points": [],
+ "repo": "microsoft/Phi-4-mini-instruct",
+ "revision": "cfbefacb99257ffa30c83adab238a50856ac3083",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 23028 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--microsoft--Phi-4-mini-instruct/snapshots/cfbefacb99257ffa30c83adab238a50856ac3083",
+  "--served-model-name",
+  "microsoft/Phi-4-mini-instruct",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--kv-cache-memory-bytes",
+  "13851269529"
+ ],
+ "started_utc": "2026-12-30T14:18:06.521054+00:00",
+ "finished_utc": "2026-12-30T14:19:38.572166+00:00"
+}

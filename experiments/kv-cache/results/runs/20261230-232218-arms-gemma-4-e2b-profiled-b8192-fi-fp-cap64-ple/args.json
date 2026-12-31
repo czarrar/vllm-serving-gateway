@@ -1,0 +1,135 @@
+{
+ "run_id": "20261230-232218-arms-gemma-4-e2b-profiled-b8192-fi-fp-cap64-ple",
+ "model": "Gemma 4 E2B",
+ "mode": "profiled",
+ "arm": "fi-fp-cap64+ple",
+ "image": "fi-ple",
+ "checkpoint": {
+  "repo": "google/gemma-4-E2B-it",
+  "revision": "4adf15748de9e1a0097b6274cee9c15836c41c37"
+ },
+ "config": "c872082c",
+ "replicate": 0,
+ "batched_tokens": 8192,
+ "extra_args": [
+  "--attention-backend",
+  "FLASHINFER",
+  "--kv-sharing-fast-prefill",
+  "--max-cudagraph-capture-size",
+  "64",
+  "--cpu-offload-gb",
+  "5",
+  "--cpu-offload-params",
+  "embed_tokens_per_layer"
+ ],
+ "env": {},
+ "points": [
+  {
+   "name": "check-c8",
+   "prompts": "long",
+   "num_prompts": 8,
+   "concurrency": 8,
+   "fixed": true,
+   "keep_texts": true
+  },
+  {
+   "name": "fill-216",
+   "prompts": "long",
+   "num_prompts": 216,
+   "concurrency": null
+  },
+  {
+   "name": "long-c16",
+   "prompts": "long",
+   "num_prompts": 48,
+   "concurrency": 16,
+   "fixed": true
+  },
+  {
+   "name": "long-c64",
+   "prompts": "long",
+   "num_prompts": 192,
+   "concurrency": 64,
+   "fixed": true
+  },
+  {
+   "name": "long-c160",
+   "prompts": "long",
+   "num_prompts": 480,
+   "concurrency": 160,
+   "fixed": true
+  }
+ ],
+ "repo": "google/gemma-4-E2B-it",
+ "revision": "4adf15748de9e1a0097b6274cee9c15836c41c37",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 24564 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--google--gemma-4-E2B-it/snapshots/4adf15748de9e1a0097b6274cee9c15836c41c37",
+  "--served-model-name",
+  "google/gemma-4-E2B-it",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--language-model-only",
+  "--max-num-batched-tokens",
+  "8192",
+  "--attention-backend",
+  "FLASHINFER",
+  "--kv-sharing-fast-prefill",
+  "--max-cudagraph-capture-size",
+  "64",
+  "--cpu-offload-gb",
+  "5",
+  "--cpu-offload-params",
+  "embed_tokens_per_layer",
+  "--gpu-memory-utilization",
+  "0.9"
+ ],
+ "started_utc": "2026-12-30T23:23:03.147556+00:00",
+ "points_run": [
+  {
+   "name": "check-c8",
+   "prompts": "long",
+   "num_prompts": 8,
+   "concurrency": 8,
+   "keep_texts": true
+  },
+  {
+   "name": "fill-216",
+   "prompts": "long",
+   "num_prompts": 216,
+   "concurrency": null
+  },
+  {
+   "name": "long-c16",
+   "prompts": "long",
+   "num_prompts": 48,
+   "concurrency": 16
+  },
+  {
+   "name": "long-c64",
+   "prompts": "long",
+   "num_prompts": 192,
+   "concurrency": 64
+  },
+  {
+   "name": "long-c160",
+   "prompts": "long",
+   "num_prompts": 480,
+   "concurrency": 160
+  }
+ ],
+ "finished_utc": "2026-12-30T23:32:23.350145+00:00"
+}

@@ -1,0 +1,31 @@
+model,mode,status,post_mib_per_8k_chat,post_chats_8k,kv_cache_gib,kv_cache_tokens,max_concurrency_8k,mib_per_8k_chat,measured_over_post,post_weights_gib,weights_gib,cuda_graph_gib,gpu,run_id
+Gemma 4 E2B,pinned,failed,54,216,11.4,923944,112.79,103.5,1.917,8.6,8.85,,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-gemma-4-e2b-pinned
+Gemma 4 E2B,profiled,ready,54,216,9.04,733005,89.48,103.5,1.916,8.6,8.85,0.34,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-gemma-4-e2b-profiled
+Gemma 4 E4B,pinned,failed,148,42,6.1,163473,19.96,312.9,2.114,13.9,14.17,,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-gemma-4-e4b-pinned
+Gemma 4 E4B,profiled,ready,148,42,3.7,99220,12.11,312.9,2.114,13.9,14.17,0.4,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-gemma-4-e4b-profiled
+Granite 4.2 3B,pinned,ready,640,21,13.2,172992,21.12,640.0,1.0,6.8,6.85,0.62,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-granite-4-2-3b-pinned
+Granite 4.2 3B,profiled,ready,640,21,11.93,156288,19.08,640.3,1.0,6.8,6.85,0.29,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-granite-4-2-3b-profiled
+LFM3-1.7B,pinned,ready,99,173,16.8,687453,83.92,205.0,2.071,3.2,3.36,0.48,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-lfm3-1-7b-pinned
+LFM3-1.7B,profiled,ready,99,173,15.4,630234,76.93,205.0,2.071,3.2,3.36,0.28,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-lfm3-1-7b-profiled
+Llama 3.2 3B,pinned,ready,896,16,14.0,131072,16.0,896.0,1.0,6.0,6.0,0.51,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-llama-3-2-3b-pinned
+Llama 3.2 3B,profiled,ready,896,16,12.46,116608,14.23,896.6,1.001,6.0,6.0,0.28,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-llama-3-2-3b-profiled
+MiniCPM5 2B,pinned,ready,336,46,15.3,381952,46.62,336.1,1.0,4.7,4.69,0.64,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-minicpm5-2b-pinned
+MiniCPM5 2B,profiled,ready,336,46,13.85,345792,42.21,336.0,1.0,4.7,4.69,0.3,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-minicpm5-2b-profiled
+Ministral 3 3B,pinned,ready,832,16,13.6,137088,16.73,832.4,1.001,6.4,6.48,0.53,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-145813-capacity-ministral-3-3b-pinned
+Ministral 3 3B,profiled,ready,832,16,12.28,123712,15.1,832.8,1.001,6.4,6.48,0.3,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-145813-capacity-ministral-3-3b-profiled
+Mistral 7B v0.3,pinned,ready,1024,6,6.5,53248,6.5,1024.0,1.0,13.5,13.51,0.57,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-145813-capacity-mistral-7b-v0-3-pinned
+Mistral 7B v0.3,profiled,ready,1024,6,5.59,45760,5.59,1024.0,1.0,13.5,13.51,0.3,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-145813-capacity-mistral-7b-v0-3-profiled
+Olmo 3 7B,pinned,ready,2560,2,6.4,13027,1.59,4121.8,1.61,13.6,13.59,0.54,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-olmo-3-7b-pinned
+Olmo 3 7B,profiled,ready,2560,2,4.82,9798,1.2,4113.1,1.607,13.6,13.59,0.29,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-olmo-3-7b-profiled
+Phi-4-mini 3.8B,pinned,failed,1024,12,12.9,104844,12.8,1032.0,1.008,7.1,7.15,,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-phi-4-mini-3-8b-pinned
+Phi-4-mini 3.8B,profiled,ready,1024,12,10.72,87127,10.64,1031.7,1.008,7.1,7.15,0.28,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-phi-4-mini-3-8b-profiled
+Qwen3 1.7B,pinned,ready,896,19,16.8,157248,19.2,896.0,1.0,3.2,3.22,0.5,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-qwen3-1-7b-pinned
+Qwen3 1.7B,profiled,ready,896,19,15.43,144448,17.63,896.2,1.0,3.2,3.22,0.26,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-qwen3-1-7b-profiled
+Qwen3 4B,pinned,ready,1152,11,12.5,91008,11.11,1152.1,1.0,7.5,7.56,0.61,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-qwen3-4b-pinned
+Qwen3 4B,profiled,ready,1152,11,11.01,80128,9.78,1152.8,1.001,7.5,7.56,0.3,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-qwen3-4b-profiled
+Qwen3.5 2B,pinned,failed,106,159,16.5,1139143,139.06,121.5,1.146,3.5,3.56,,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-qwen3-5-2b-pinned
+Qwen3.5 2B,profiled,ready,106,159,14.54,1003975,122.56,121.5,1.146,3.5,3.56,0.25,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-qwen3-5-2b-profiled
+Qwen3.5 4B,pinned,failed,281,44,12.2,315847,38.56,324.0,1.153,7.8,7.92,,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-qwen3-5-4b-pinned
+Qwen3.5 4B,profiled,ready,281,44,10.09,261233,31.89,324.0,1.153,7.8,7.92,0.29,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-qwen3-5-4b-profiled
+SmolLM3 3B,pinned,ready,576,25,14.3,208256,25.42,576.1,1.0,5.7,5.76,0.56,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-smollm3-3b-pinned
+SmolLM3 3B,profiled,ready,576,25,12.88,187520,22.89,576.2,1.0,5.7,5.76,0.27,"NVIDIA A10, 620.70.10, 23028 MiB",20261230-141427-capacity-smollm3-3b-profiled

@@ -1,0 +1,65 @@
+{
+ "run_id": "20261230-173912-fill-qwen3-5-2b-profiled-b8192",
+ "model": "Qwen3.5 2B",
+ "mode": "profiled",
+ "batched_tokens": 8192,
+ "points": [
+  {
+   "name": "fill-159",
+   "prompts": "long",
+   "num_prompts": 159,
+   "concurrency": null
+  },
+  {
+   "name": "fill-max",
+   "prompts": "long",
+   "num_prompts": "max",
+   "concurrency": null,
+   "at_max": true
+  }
+ ],
+ "repo": "Qwen/Qwen3.5-2B",
+ "revision": "15852e8c16360a2fea060d615a32b45270f8a8fc",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 23028 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--Qwen--Qwen3.5-2B/snapshots/15852e8c16360a2fea060d615a32b45270f8a8fc",
+  "--served-model-name",
+  "Qwen/Qwen3.5-2B",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--language-model-only",
+  "--max-num-batched-tokens",
+  "8192",
+  "--gpu-memory-utilization",
+  "0.9"
+ ],
+ "started_utc": "2026-12-30T17:39:16.516127+00:00",
+ "points_run": [
+  {
+   "name": "fill-159",
+   "prompts": "long",
+   "num_prompts": 159,
+   "concurrency": null
+  },
+  {
+   "name": "fill-122",
+   "prompts": "long",
+   "num_prompts": 122,
+   "concurrency": null
+  }
+ ],
+ "finished_utc": "2026-12-30T17:45:30.404820+00:00"
+}

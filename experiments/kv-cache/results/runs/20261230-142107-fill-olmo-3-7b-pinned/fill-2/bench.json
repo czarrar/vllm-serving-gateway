@@ -1,0 +1,63 @@
+{
+ "date": "20261230-142447",
+ "endpoint_type": "openai",
+ "backend": "openai",
+ "label": null,
+ "model_id": "allenai/Olmo-3-7B-Instruct",
+ "tokenizer_id": "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--allenai--Olmo-3-7B-Instruct/snapshots/6e5971d9eba42665f5bd5a0fcf047f299ce1dccc",
+ "num_prompts": 2,
+ "request_rate": "inf",
+ "burstiness": 1.0,
+ "max_concurrency": null,
+ "duration": 14.444817935000003,
+ "completed": 2,
+ "failed": 0,
+ "total_input_tokens": 15871,
+ "total_output_tokens": 512,
+ "request_throughput": 0.1384579583487841,
+ "request_goodput": null,
+ "output_throughput": 35.44523733728873,
+ "total_token_throughput": 1134.178365814065,
+ "input_lens": [
+  7936,
+  7935
+ ],
+ "output_lens": [
+  256,
+  256
+ ],
+ "ttfts": [
+  3.766676400999984,
+  1.8461669749999885
+ ],
+ "latencies": [
+  14.444389796999985,
+  14.264537356000005
+ ],
+ "start_times": [
+  161.888802569,
+  161.88907172
+ ],
+ "queue_times": [
+  0.00010348500001100547,
+  0.0003544410000131393
+ ],
+ "max_output_tokens_per_s": 48.0,
+ "max_concurrent_requests": 2,
+ "rtfx": 0.0,
+ "mean_ttft_ms": 2806.4216879999863,
+ "median_ttft_ms": 2806.4216879999863,
+ "std_ttft_ms": 960.2547129999977,
+ "p50_ttft_ms": 2806.4216879999863,
+ "p99_ttft_ms": 3747.4713067399834,
+ "mean_tpot_ms": 45.28643877843141,
+ "median_tpot_ms": 45.28643877843141,
+ "std_tpot_ms": 3.413052911764733,
+ "p50_tpot_ms": 45.28643877843141,
+ "p99_tpot_ms": 48.63123063196085,
+ "mean_itl_ms": 45.28643877843141,
+ "median_itl_ms": 41.98349400000723,
+ "std_itl_ms": 37.88071518737109,
+ "p50_itl_ms": 41.98349400000723,
+ "p99_itl_ms": 46.54003228998787
+}

@@ -1,0 +1,65 @@
+{
+ "run_id": "20261230-173912-fill-gemma-4-e2b-profiled-b8192",
+ "model": "Gemma 4 E2B",
+ "mode": "profiled",
+ "batched_tokens": 8192,
+ "points": [
+  {
+   "name": "fill-216",
+   "prompts": "long",
+   "num_prompts": 216,
+   "concurrency": null
+  },
+  {
+   "name": "fill-max",
+   "prompts": "long",
+   "num_prompts": "max",
+   "concurrency": null,
+   "at_max": true
+  }
+ ],
+ "repo": "google/gemma-4-E2B-it",
+ "revision": "4adf15748de9e1a0097b6274cee9c15836c41c37",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 23028 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--google--gemma-4-E2B-it/snapshots/4adf15748de9e1a0097b6274cee9c15836c41c37",
+  "--served-model-name",
+  "google/gemma-4-E2B-it",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--language-model-only",
+  "--max-num-batched-tokens",
+  "8192",
+  "--gpu-memory-utilization",
+  "0.9"
+ ],
+ "started_utc": "2026-12-30T17:39:15.512752+00:00",
+ "points_run": [
+  {
+   "name": "fill-216",
+   "prompts": "long",
+   "num_prompts": 216,
+   "concurrency": null
+  },
+  {
+   "name": "fill-62",
+   "prompts": "long",
+   "num_prompts": 62,
+   "concurrency": null
+  }
+ ],
+ "finished_utc": "2026-12-30T17:46:32.531250+00:00"
+}

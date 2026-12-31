@@ -1,0 +1,33 @@
+{
+ "run_id": "20261230-141427-capacity-llama-3-2-3b-pinned",
+ "model": "Llama 3.2 3B",
+ "mode": "pinned",
+ "points": [],
+ "repo": "unsloth/Llama-3.2-3B-Instruct",
+ "revision": "006f5dcd1393c3add266de40994ba96225e9689d",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 23028 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--unsloth--Llama-3.2-3B-Instruct/snapshots/006f5dcd1393c3add266de40994ba96225e9689d",
+  "--served-model-name",
+  "unsloth/Llama-3.2-3B-Instruct",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--kv-cache-memory-bytes",
+  "15032385536"
+ ],
+ "started_utc": "2026-12-30T14:17:24.327835+00:00",
+ "finished_utc": "2026-12-30T14:19:07.610644+00:00"
+}

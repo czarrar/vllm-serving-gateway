@@ -1,0 +1,134 @@
+# The 15 models, pinned to the Hugging Face commit current on 2026-12-29.
+# `post` holds the predictions from "What decides the size of a KV cache?":
+#   kib_per_token      cache growth per token in the layers whose cache keeps growing (16-bit)
+#   mib_per_8k_chat    whole cache for one 8,192-token chat, including sliding windows and fixed state
+#   weights_gib        16-bit weights for the text part of the model
+#   cache_left_gib     20 GiB minus weights_gib
+#   chats_8k           cache_left_gib / mib_per_8k_chat, rounded down
+# `picked: true` = also runs the fill test and the decode sweep.
+# `vllm_args` are added to the shared settings in PLAN.md. The two Mistral repos also ship
+# Mistral-format files (params.json, consolidated.safetensors, which we skip); the hf flags
+# make vLLM load the Hugging Face-format config, tokenizer and weights instead.
+
+models:
+  - name: Gemma 4 E2B
+    repo: google/gemma-4-E2B-it
+    revision: 4adf15748de9e1a0097b6274cee9c15836c41c37
+    design: sliding windows plus later layers reusing earlier layers' cache
+    picked: true
+    vllm_args: [--language-model-only]
+    post: {kib_per_token: 6, mib_per_8k_chat: 54, weights_gib: 8.6, cache_left_gib: 11.4, chats_8k: 216}
+
+  - name: LFM3-1.7B
+    repo: LiquidAI/LFM3-1.7B
+    revision: f72dfe953f534820b0cbbbff63b003fd2d43ced5
+    design: short convolutions, 256-token windows, 6 full-attention layers
+    picked: true
+    vllm_args: []
+    post: {kib_per_token: 12, mib_per_8k_chat: 99, weights_gib: 3.2, cache_left_gib: 16.8, chats_8k: 173}
+
+  - name: Qwen3.5 2B
+    repo: Qwen/Qwen3.5-2B
+    revision: 15852e8c16360a2fea060d615a32b45270f8a8fc
+    design: linear attention plus 6 full-attention layers
+    picked: true
+    vllm_args: [--language-model-only]
+    post: {kib_per_token: 12, mib_per_8k_chat: 106, weights_gib: 3.5, cache_left_gib: 16.5, chats_8k: 159}
+
+  - name: MiniCPM5 2B
+    repo: openbmb/MiniCPM5-2B
+    revision: d51d4c66ed6602a87bb6db31e61f0517e04cac22
+    design: every layer cached, only 2 key/value heads
+    picked: true
+    vllm_args: []
+    post: {kib_per_token: 42, mib_per_8k_chat: 336, weights_gib: 4.7, cache_left_gib: 15.3, chats_8k: 46}
+
+  - name: Qwen3.5 4B
+    repo: Qwen/Qwen3.5-4B
+    revision: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+    design: linear attention plus 8 full-attention layers
+    picked: false
+    vllm_args: [--language-model-only]
+    post: {kib_per_token: 32, mib_per_8k_chat: 281, weights_gib: 7.8, cache_left_gib: 12.2, chats_8k: 44}
+
+  - name: Gemma 4 E4B
+    repo: google/gemma-4-E4B-it
+    revision: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c
+    design: sliding windows plus later layers reusing earlier layers' cache
+    picked: false
+    vllm_args: [--language-model-only]
+    post: {kib_per_token: 16, mib_per_8k_chat: 148, weights_gib: 13.9, cache_left_gib: 6.1, chats_8k: 42}
+
+  - name: SmolLM3 3B
+    repo: HuggingFaceTB/SmolLM3-3B
+    revision: fcdab600285a1a9288ed2b08a38e2499bb9cca79
+    design: every layer cached, 4 key/value heads
+    picked: false
+    vllm_args: []
+    post: {kib_per_token: 72, mib_per_8k_chat: 576, weights_gib: 5.7, cache_left_gib: 14.3, chats_8k: 25}
+
+  - name: Granite 4.2 3B
+    repo: ibm-granite/granite-4.2-3b
+    revision: 4e9c275e232f10211ec88644d106a1f6a1b60e06
+    design: every layer cached, 8 key/value heads of 64 numbers
+    picked: false
+    vllm_args: []
+    post: {kib_per_token: 80, mib_per_8k_chat: 640, weights_gib: 6.8, cache_left_gib: 13.2, chats_8k: 21}
+
+  - name: Qwen3 1.7B
+    repo: Qwen/Qwen3-1.7B
+    revision: 70d244cc86ccca08cf5af4e1e306ecf908b1ad5e
+    design: every layer cached, 8 key/value heads (baseline)
+    picked: true
+    vllm_args: []
+    post: {kib_per_token: 112, mib_per_8k_chat: 896, weights_gib: 3.2, cache_left_gib: 16.8, chats_8k: 19}
+
+  - name: Llama 3.2 3B
+    # Ungated copy of meta-llama/Llama-3.2-3B-Instruct; the Llama 3.2 license still applies.
+    repo: unsloth/Llama-3.2-3B-Instruct
+    revision: 006f5dcd1393c3add266de40994ba96225e9689d
+    design: every layer cached, 8 key/value heads
+    picked: false
+    vllm_args: []
+    post: {kib_per_token: 112, mib_per_8k_chat: 896, weights_gib: 6.0, cache_left_gib: 14.0, chats_8k: 16}
+
+  - name: Ministral 3 3B
+    # The main repo (Ministral-3-3B-Instruct-2512) ships FP8 weights; the post assumes 16-bit.
+    repo: mistralai/Ministral-3-3B-Instruct-2512-BF16
+    revision: ef287ce8b4b5f858eaf679e9d6402265beb8624f
+    design: every layer cached, 8 key/value heads
+    picked: false
+    vllm_args: [--language-model-only, --tokenizer-mode, hf, --config-format, hf, --load-format, safetensors]
+    post: {kib_per_token: 104, mib_per_8k_chat: 832, weights_gib: 6.4, cache_left_gib: 13.6, chats_8k: 16}
+
+  - name: Phi-4-mini 3.8B
+    repo: microsoft/Phi-4-mini-instruct
+    revision: cfbefacb99257ffa30c83adab238a50856ac3083
+    design: every layer cached, 8 key/value heads
+    picked: false
+    vllm_args: []
+    post: {kib_per_token: 128, mib_per_8k_chat: 1024, weights_gib: 7.1, cache_left_gib: 12.9, chats_8k: 12}
+
+  - name: Qwen3 4B
+    repo: Qwen/Qwen3-4B
+    revision: 1cfa9a7208912126459214e8b04321603b3df60c
+    design: every layer cached, 8 key/value heads
+    picked: false
+    vllm_args: []
+    post: {kib_per_token: 144, mib_per_8k_chat: 1152, weights_gib: 7.5, cache_left_gib: 12.5, chats_8k: 11}
+
+  - name: Mistral 7B v0.3
+    repo: mistralai/Mistral-7B-Instruct-v0.3
+    revision: c170c708c41dac9275d15a8fff4eca08d52bab71
+    design: every layer cached, 8 key/value heads
+    picked: false
+    vllm_args: [--tokenizer-mode, hf, --config-format, hf, --load-format, safetensors]
+    post: {kib_per_token: 128, mib_per_8k_chat: 1024, weights_gib: 13.5, cache_left_gib: 6.5, chats_8k: 6}
+
+  - name: Olmo 3 7B
+    repo: allenai/Olmo-3-7B-Instruct
+    revision: 6e5971d9eba42665f5bd5a0fcf047f299ce1dccc
+    design: 4,096-token windows on 3 of 4 layers, no head sharing (32 key/value heads)
+    picked: true
+    vllm_args: []
+    post: {kib_per_token: 128, mib_per_8k_chat: 2560, weights_gib: 13.6, cache_left_gib: 6.4, chats_8k: 2}

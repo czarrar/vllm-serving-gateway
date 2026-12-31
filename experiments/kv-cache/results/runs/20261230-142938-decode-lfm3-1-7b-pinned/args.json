@@ -1,0 +1,94 @@
+{
+ "run_id": "20261230-142938-decode-lfm3-1-7b-pinned",
+ "model": "LFM3-1.7B",
+ "mode": "pinned",
+ "points": [
+  {
+   "name": "short-c1",
+   "prompts": "short",
+   "num_prompts": 16,
+   "concurrency": 1
+  },
+  {
+   "name": "short-c4",
+   "prompts": "short",
+   "num_prompts": 16,
+   "concurrency": 4
+  },
+  {
+   "name": "short-c16",
+   "prompts": "short",
+   "num_prompts": 48,
+   "concurrency": 16
+  },
+  {
+   "name": "short-c64",
+   "prompts": "short",
+   "num_prompts": 192,
+   "concurrency": 64
+  },
+  {
+   "name": "short-c512",
+   "prompts": "short",
+   "num_prompts": 1536,
+   "concurrency": 512
+  },
+  {
+   "name": "long-c1",
+   "prompts": "long",
+   "num_prompts": 16,
+   "concurrency": 1
+  },
+  {
+   "name": "long-c4",
+   "prompts": "long",
+   "num_prompts": 16,
+   "concurrency": 4
+  },
+  {
+   "name": "long-c16",
+   "prompts": "long",
+   "num_prompts": 48,
+   "concurrency": 16
+  },
+  {
+   "name": "long-c64",
+   "prompts": "long",
+   "num_prompts": 192,
+   "concurrency": 64
+  },
+  {
+   "name": "long-c83",
+   "prompts": "long",
+   "num_prompts": 249,
+   "concurrency": 83
+  }
+ ],
+ "repo": "LiquidAI/LFM3-1.7B",
+ "revision": "f72dfe953f534820b0cbbbff63b003fd2d43ced5",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 23028 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--LiquidAI--LFM3-1.7B/snapshots/f72dfe953f534820b0cbbbff63b003fd2d43ced5",
+  "--served-model-name",
+  "LiquidAI/LFM3-1.7B",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--kv-cache-memory-bytes",
+  "18038862643"
+ ],
+ "started_utc": "2026-12-30T14:29:43.194745+00:00",
+ "finished_utc": "2026-12-30T14:43:33.497719+00:00"
+}

@@ -1,0 +1,33 @@
+{
+ "run_id": "20261230-141427-capacity-olmo-3-7b-pinned",
+ "model": "Olmo 3 7B",
+ "mode": "pinned",
+ "points": [],
+ "repo": "allenai/Olmo-3-7B-Instruct",
+ "revision": "6e5971d9eba42665f5bd5a0fcf047f299ce1dccc",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 23028 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--allenai--Olmo-3-7B-Instruct/snapshots/6e5971d9eba42665f5bd5a0fcf047f299ce1dccc",
+  "--served-model-name",
+  "allenai/Olmo-3-7B-Instruct",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--kv-cache-memory-bytes",
+  "6871947673"
+ ],
+ "started_utc": "2026-12-30T14:18:57.076230+00:00",
+ "finished_utc": "2026-12-30T14:20:53.609481+00:00"
+}

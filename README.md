@@ -25,6 +25,7 @@ Request path today: `curl → our gateway (guard → admission → priority line
 | `DESIGN.md`, `docs/` | The design summary and a page per component | Ours |
 | `.env.example` | Overflow settings: the fake fallback now, Bedrock later | Layout from Class 6 `.env.example` |
 | `experiments.md` | Optional experiments, parked until the required project works | |
+| `experiments/` | Studies of vLLM itself on Modal, separate from the final project; first one is [`kv-cache/`](experiments/kv-cache/README.md) | Ours |
 
 ## How it works
 

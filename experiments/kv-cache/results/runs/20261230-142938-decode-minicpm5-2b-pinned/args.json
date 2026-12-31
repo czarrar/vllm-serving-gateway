@@ -1,0 +1,88 @@
+{
+ "run_id": "20261230-142938-decode-minicpm5-2b-pinned",
+ "model": "MiniCPM5 2B",
+ "mode": "pinned",
+ "points": [
+  {
+   "name": "short-c1",
+   "prompts": "short",
+   "num_prompts": 16,
+   "concurrency": 1
+  },
+  {
+   "name": "short-c4",
+   "prompts": "short",
+   "num_prompts": 16,
+   "concurrency": 4
+  },
+  {
+   "name": "short-c16",
+   "prompts": "short",
+   "num_prompts": 48,
+   "concurrency": 16
+  },
+  {
+   "name": "short-c64",
+   "prompts": "short",
+   "num_prompts": 192,
+   "concurrency": 64
+  },
+  {
+   "name": "short-c373",
+   "prompts": "short",
+   "num_prompts": 1119,
+   "concurrency": 373
+  },
+  {
+   "name": "long-c1",
+   "prompts": "long",
+   "num_prompts": 16,
+   "concurrency": 1
+  },
+  {
+   "name": "long-c4",
+   "prompts": "long",
+   "num_prompts": 16,
+   "concurrency": 4
+  },
+  {
+   "name": "long-c16",
+   "prompts": "long",
+   "num_prompts": 48,
+   "concurrency": 16
+  },
+  {
+   "name": "long-c46",
+   "prompts": "long",
+   "num_prompts": 138,
+   "concurrency": 46
+  }
+ ],
+ "repo": "openbmb/MiniCPM5-2B",
+ "revision": "d51d4c66ed6602a87bb6db31e61f0517e04cac22",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 23028 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--openbmb--MiniCPM5-2B/snapshots/d51d4c66ed6602a87bb6db31e61f0517e04cac22",
+  "--served-model-name",
+  "openbmb/MiniCPM5-2B",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--kv-cache-memory-bytes",
+  "16428249907"
+ ],
+ "started_utc": "2026-12-30T14:29:44.087394+00:00",
+ "finished_utc": "2026-12-30T14:45:06.847321+00:00"
+}

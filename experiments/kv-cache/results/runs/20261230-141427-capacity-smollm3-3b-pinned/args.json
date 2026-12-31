@@ -1,0 +1,33 @@
+{
+ "run_id": "20261230-141427-capacity-smollm3-3b-pinned",
+ "model": "SmolLM3 3B",
+ "mode": "pinned",
+ "points": [],
+ "repo": "HuggingFaceTB/SmolLM3-3B",
+ "revision": "fcdab600285a1a9288ed2b08a38e2499bb9cca79",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 23028 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--HuggingFaceTB--SmolLM3-3B/snapshots/fcdab600285a1a9288ed2b08a38e2499bb9cca79",
+  "--served-model-name",
+  "HuggingFaceTB/SmolLM3-3B",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--kv-cache-memory-bytes",
+  "15354508083"
+ ],
+ "started_utc": "2026-12-30T14:16:25.291512+00:00",
+ "finished_utc": "2026-12-30T14:18:01.816644+00:00"
+}

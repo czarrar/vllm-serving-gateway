@@ -1,0 +1,115 @@
+{
+ "run_id": "20261230-235127-arms-gemma-4-e2b-profiled-b8192-w4a16-ple-fast-prefill",
+ "model": "Gemma 4 E2B",
+ "mode": "profiled",
+ "arm": "w4a16+ple+fast-prefill",
+ "image": "ple",
+ "checkpoint": {
+  "repo": "google/gemma-4-E2B-it-qat-w4a16-ct",
+  "revision": "971342c08f607aa7779983f6b5289778b5d271a7"
+ },
+ "config": "50c31550",
+ "replicate": 0,
+ "batched_tokens": 8192,
+ "extra_args": [
+  "--cpu-offload-gb",
+  "5",
+  "--cpu-offload-params",
+  "embed_tokens_per_layer",
+  "--kv-sharing-fast-prefill"
+ ],
+ "env": {},
+ "points": [
+  {
+   "name": "check-c8",
+   "prompts": "long",
+   "num_prompts": 8,
+   "concurrency": 8,
+   "fixed": true,
+   "keep_texts": true
+  },
+  {
+   "name": "short-c1",
+   "prompts": "short",
+   "num_prompts": 16,
+   "concurrency": 1,
+   "fixed": true
+  },
+  {
+   "name": "short-c16",
+   "prompts": "short",
+   "num_prompts": 48,
+   "concurrency": 16,
+   "fixed": true
+  },
+  {
+   "name": "long-c64",
+   "prompts": "long",
+   "num_prompts": 192,
+   "concurrency": 64,
+   "fixed": true
+  }
+ ],
+ "repo": "google/gemma-4-E2B-it-qat-w4a16-ct",
+ "revision": "971342c08f607aa7779983f6b5289778b5d271a7",
+ "vllm_version": "0.36.0",
+ "gpu": "NVIDIA A10, 620.70.10, 23028 MiB",
+ "serve_cmd": [
+  "vllm",
+  "serve",
+  "/__modal/volumes/vo-d923MJuUfCYXfAdJEfFSv9/hf/hub/models--google--gemma-4-E2B-it-qat-w4a16-ct/snapshots/971342c08f607aa7779983f6b5289778b5d271a7",
+  "--served-model-name",
+  "google/gemma-4-E2B-it-qat-w4a16-ct",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "8192",
+  "--max-num-seqs",
+  "512",
+  "--no-enable-prefix-caching",
+  "--no-enable-extensible-kv-cache",
+  "--kv-cache-dtype",
+  "auto",
+  "--language-model-only",
+  "--max-num-batched-tokens",
+  "8192",
+  "--cpu-offload-gb",
+  "5",
+  "--cpu-offload-params",
+  "embed_tokens_per_layer",
+  "--kv-sharing-fast-prefill",
+  "--gpu-memory-utilization",
+  "0.9"
+ ],
+ "started_utc": "2026-12-30T23:51:31.184812+00:00",
+ "points_run": [
+  {
+   "name": "check-c8",
+   "prompts": "long",
+   "num_prompts": 8,
+   "concurrency": 8,
+   "keep_texts": true
+  },
+  {
+   "name": "short-c1",
+   "prompts": "short",
+   "num_prompts": 16,
+   "concurrency": 1
+  },
+  {
+   "name": "short-c16",
+   "prompts": "short",
+   "num_prompts": 48,
+   "concurrency": 16
+  },
+  {
+   "name": "long-c64",
+   "prompts": "long",
+   "num_prompts": 192,
+   "concurrency": 64
+  }
+ ],
+ "finished_utc": "2026-12-30T23:57:36.128202+00:00"
+}
